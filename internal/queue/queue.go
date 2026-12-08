@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,11 +49,16 @@ const storeLookupTimeout = 45 * time.Minute
 // Generous because imports can be multi-GB.
 const DefaultJobTimeout = 30 * time.Minute
 
-// rescueStuckJobsAfter is how long a job may sit running, with no worker
-// holding it, before River retries it. River waits for each job's own timeout
-// as well, so this only has to exceed the client's: its default of an hour
-// beyond that left a job stalled for 90 minutes after every crash.
-const rescueStuckJobsAfter = DefaultJobTimeout + time.Minute
+// rescueMargin is how long past the longest job timeout River waits before
+// it treats a job still marked running as one whose process died, and
+// retries it. River cannot tell a dead job from a live one, so the margin
+// gives a job whose timeout has fired time to return. River's default of an
+// hour left a job stalled for 90 minutes after every crash.
+const rescueMargin = 5 * time.Minute
+
+// defaultSoftStopTimeout is how long Stop lets running jobs finish before it
+// cancels them, when Config.SoftStopTimeout is unset.
+const defaultSoftStopTimeout = 5 * time.Second
 
 // killedLimit is how many attempts at a job may die with the process before
 // its row is marked failed rather than retried. A job that keeps killing the
@@ -139,6 +145,8 @@ type kind[A river.JobArgs] struct {
 type worker[A river.JobArgs] struct {
 	river.WorkerDefaults[A]
 	kind kind[A]
+	// stopping reports that the queue is shutting down.
+	stopping func() bool
 }
 
 func (w *worker[A]) Work(ctx context.Context, job *river.Job[A]) error {
@@ -152,6 +160,12 @@ func (w *worker[A]) Work(ctx context.Context, job *river.Job[A]) error {
 	err := w.kind.run(ctx, job.Args)
 	if err == nil {
 		return nil
+	}
+	if ctx.Err() != nil && w.stopping() {
+		// Shutdown cut the job short. Snoozed, it runs again at the next
+		// start without counting an attempt, and River does not rescue it,
+		// so a deploy is not counted as a death.
+		return river.JobSnooze(0)
 	}
 	// The job's own context may have timed out, so the checks below run
 	// without it.
@@ -179,7 +193,7 @@ type sweep struct {
 
 // register adds a kind's worker, queue and sweep.
 func register[A river.JobArgs](q *Queue, workers *river.Workers, queues map[string]river.QueueConfig, k kind[A]) {
-	river.AddWorker(workers, &worker[A]{kind: k})
+	river.AddWorker(workers, &worker[A]{kind: k, stopping: q.stopping.Load})
 	queues[k.queue] = river.QueueConfig{MaxWorkers: k.workers}
 	q.sweeps = append(q.sweeps, sweep{queue: k.queue, resume: k.resume})
 }
@@ -206,8 +220,11 @@ func previewKind(q *Queue, deps preview.Deps, workers int, timeout time.Duration
 		run: func(ctx context.Context, a PreviewArgs) error {
 			return preview.ProcessVersion(ctx, deps, a.LibraryID, a.VersionID, a.FileID)
 		},
+		// The job's error is not for users, and previews only fail here on
+		// the last attempt, so the reason says that instead.
 		fail: func(ctx context.Context, a PreviewArgs, _ string) error {
-			return preview.FailJob(ctx, deps.DB, preview.Job{LibraryID: a.LibraryID, VersionID: a.VersionID, FileID: a.FileID})
+			reason := fmt.Sprintf("the preview job failed %d times", maxAttempts)
+			return preview.FailJob(ctx, deps.DB, preview.Job{LibraryID: a.LibraryID, VersionID: a.VersionID, FileID: a.FileID}, reason)
 		},
 		// Files an earlier build could not render are queued first, so the
 		// resume enqueues them with the rest.
@@ -247,6 +264,11 @@ type Config struct {
 	ImportJobTimeout  time.Duration
 	PreviewJobTimeout time.Duration
 
+	// SoftStopTimeout is how long Stop lets running jobs finish before it
+	// cancels them. Keep it below the time Stop is given, so a cancelled job
+	// has time to record that it was cut short. Zero means 5 seconds.
+	SoftStopTimeout time.Duration
+
 	ImportDeps  ingest.Deps
 	PreviewDeps preview.Deps
 	// StoreLookups runs store lookups. Without it the queue has no
@@ -265,6 +287,8 @@ type Config struct {
 // the insert-only client runs on GORM's connections, so a job is inserted in
 // the transaction that creates its row.
 type Queue struct {
+	// stopping is set once Stop is called.
+	stopping atomic.Bool
 	pool     *pgxpool.Pool
 	client   *river.Client[pgx.Tx]
 	inserter *river.Client[*sql.Tx]
@@ -323,10 +347,15 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 		register(q, workers, queues, storeLookupKind(q, cfg.StoreLookups))
 	}
 
+	softStop := cfg.SoftStopTimeout
+	if softStop <= 0 {
+		softStop = defaultSoftStopTimeout
+	}
 	client, err := river.NewClient(driver, &river.Config{
 		Logger:               cfg.Logger,
 		JobTimeout:           DefaultJobTimeout,
-		RescueStuckJobsAfter: rescueStuckJobsAfter,
+		RescueStuckJobsAfter: max(importTimeout, previewTimeout, storeLookupTimeout) + rescueMargin,
+		SoftStopTimeout:      softStop,
 		Schema:               cfg.Schema,
 		Queues:               queues,
 		Workers:              workers,
@@ -412,9 +441,11 @@ func (q *Queue) insert(db *gorm.DB, args river.JobArgs, queue string) error {
 // Start begins fetching and working jobs.
 func (q *Queue) Start(ctx context.Context) error { return q.client.Start(ctx) }
 
-// Stop drains in-flight work, or returns when ctx expires. It also closes the
-// dedicated pool.
+// Stop drains in-flight work, or returns when ctx expires. Jobs still
+// running after the soft stop timeout are cancelled and snoozed, to run again
+// at the next start. It also closes the dedicated pool.
 func (q *Queue) Stop(ctx context.Context) error {
+	q.stopping.Store(true)
 	err := q.client.Stop(ctx)
 	q.pool.Close()
 	return err

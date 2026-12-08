@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
 	"sync"
 	"testing"
 
@@ -277,7 +278,7 @@ func TestFailJob_FailsOnlyTheFilesLeftInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := FailJob(ctx, db, Job{LibraryID: 1, VersionID: version.ID}); err != nil {
+	if err := FailJob(ctx, db, Job{LibraryID: 1, VersionID: version.ID}, "gave up"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{StatusFailed, StatusFailed, StatusDone}
@@ -287,5 +288,64 @@ func TestFailJob_FailsOnlyTheFilesLeftInFlight(t *testing.T) {
 		if got.PreviewStatus != want[i] {
 			t.Errorf("%s: status %q, want %q", f.RelativePath, got.PreviewStatus, want[i])
 		}
+		if wantReason := map[bool]string{true: "gave up"}[want[i] == StatusFailed]; got.PreviewError != wantReason {
+			t.Errorf("%s: reason %q, want %q", f.RelativePath, got.PreviewError, wantReason)
+		}
+	}
+}
+
+// cancellingStorage cancels the job's context when the blob is fetched, as
+// a job timeout or a shutdown does mid-render.
+type cancellingStorage struct {
+	storage.Service
+	cancel context.CancelFunc
+}
+
+func (s cancellingStorage) Get(ctx context.Context, prefix storage.Prefix, key string) (io.ReadCloser, error) {
+	s.cancel()
+	return nil, ctx.Err()
+}
+
+// A render cut short by the job's context leaves the file queued, not
+// failed and not stuck in processing, and the job returns the context's
+// error so the queue runs it again.
+func TestProcessVersion_ACutShortRenderLeavesTheFileQueued(t *testing.T) {
+	db := newProcessDB(t)
+	store := newTestStorage(t)
+	versionID := seedRenderableFile(t, db, store, 6, StatusQueued)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := ProcessVersion(ctx, Deps{DB: db, Storage: cancellingStorage{store, cancel}}, 6, versionID, 0)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	var f models.AssetFile
+	if err := db.Where("asset_version_id = ?", versionID).First(&f).Error; err != nil {
+		t.Fatal(err)
+	}
+	if f.PreviewStatus != StatusQueued || f.PreviewError != "" {
+		t.Fatalf("status %q, reason %q; want queued with no reason", f.PreviewStatus, f.PreviewError)
+	}
+}
+
+// A file that fails to render records why, for the user.
+func TestProcessVersion_RecordsWhyAFileFailed(t *testing.T) {
+	db := newProcessDB(t)
+	store := newTestStorage(t)
+	versionID := seedRenderableFile(t, db, store, 7, StatusQueued)
+	if err := db.Model(&models.AssetFile{}).Where("asset_version_id = ?", versionID).
+		Update("object_key", "missing").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ProcessVersion(context.Background(), Deps{DB: db, Storage: store}, 7, versionID, 0); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	var f models.AssetFile
+	if err := db.Where("asset_version_id = ?", versionID).First(&f).Error; err != nil {
+		t.Fatal(err)
+	}
+	if f.PreviewStatus != StatusFailed || f.PreviewError != "the stored file could not be read" {
+		t.Fatalf("status %q, reason %q; want failed because the file could not be read", f.PreviewStatus, f.PreviewError)
 	}
 }

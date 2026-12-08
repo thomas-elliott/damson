@@ -302,6 +302,7 @@ func fetchCover(ctx context.Context, deps Deps, coverURL string) *thumbnail.Resu
 	gen := &thumbnail.Generator{Storage: deps.Storage}
 	res, err := gen.Generate(ctx, thumbnail.Input{
 		Reader:      bytes.NewReader(imgBytes),
+		Size:        int64(len(imgBytes)),
 		Filename:    "cover",
 		ContentType: contentType,
 	}, thumbnail.Toggles{Raster: true})

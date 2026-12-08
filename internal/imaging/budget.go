@@ -33,13 +33,14 @@ func SetMemoryBudget(bytes int64) {
 }
 
 // costSlack covers the decoder's own buffers, such as a PNG's rows, which do
-// not grow with the image.
-const costSlack = 1 << 20
+// not grow with the image, and the header read before the decode: up to
+// headerCap, in a buffer that may have doubled past it.
+const costSlack = 1<<20 + 2*headerCap
 
 // decodeCost estimates the bytes decoding h and scaling it to maxEdge hold
 // at their peak. The decoded image lives throughout. Beside it, the decoder
-// first holds its transient buffers, then the scaler holds its buffer and
-// the scaled image. A quarter more covers the garbage a decode makes faster
+// first holds its transient and held buffers, then the scaler holds its
+// buffer and the scaled image. A quarter more covers the garbage a decode makes faster
 // than the collector frees it, as decoders that read a pixel at a time do.
 func decodeCost(h header, maxEdge int) int64 {
 	w, ht := int64(h.width), int64(h.height)
@@ -50,7 +51,7 @@ func decodeCost(h header, maxEdge int) int64 {
 		// buffer the target's width by the source's height.
 		scaling = int64(tw)*ht*32 + int64(tw)*int64(th)*4
 	}
-	peak := pixels*h.imageBytes + max(pixels*h.transientBytes, scaling)
+	peak := pixels*h.imageBytes + max(pixels*h.transientBytes+h.heldBytes, scaling)
 	return peak*5/4 + costSlack
 }
 

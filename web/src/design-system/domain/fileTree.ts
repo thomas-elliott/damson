@@ -27,6 +27,8 @@ export interface FileNode {
   previewObjectKey?: string;
   /** First-class preview state: unsupported | queued | processing | done | failed. */
   previewStatus?: string;
+  /** Why the preview failed, for the user. Set only when previewStatus is failed. */
+  previewError?: string;
   /** Optional procedural thumbnail descriptor (fixtures/preview). */
   thumb?: ThumbDescriptor;
 }
@@ -69,6 +71,7 @@ export interface ManifestEntry {
   detected_type?: string;
   preview_object_key?: string;
   preview_status?: string;
+  preview_error?: string;
   modified?: string;
 }
 
@@ -107,6 +110,7 @@ export function buildFileTree(entries: ManifestEntry[]): TreeNode[] {
       objectKey: entry.object_key,
       previewObjectKey: entry.preview_object_key,
       previewStatus: entry.preview_status,
+      previewError: entry.preview_error,
     });
   }
 

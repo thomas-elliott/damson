@@ -74,6 +74,7 @@ type assetFileView struct {
 	DetectedType     string `json:"detected_type,omitempty"`
 	PreviewObjectKey string `json:"preview_object_key,omitempty"`
 	PreviewStatus    string `json:"preview_status,omitempty"`
+	PreviewError     string `json:"preview_error,omitempty"`
 }
 
 type projectPinView struct {
@@ -227,6 +228,7 @@ func (h *Handler) getAssetDetail(c *gin.Context) {
 				DetectedType:     f.DetectedType,
 				PreviewObjectKey: f.PreviewObjectKey,
 				PreviewStatus:    f.PreviewStatus,
+				PreviewError:     f.PreviewError,
 			})
 		}
 	}

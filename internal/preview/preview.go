@@ -13,7 +13,6 @@ package preview
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -50,6 +49,8 @@ type Input struct {
 	Reader       io.Reader
 	Filename     string
 	DetectedType string
+	// Size is the file's length in bytes, or 0 when it is unknown.
+	Size int64
 }
 
 // Generator renders a derivative and stores it via the supplied storage.
@@ -91,12 +92,9 @@ func classify(filename, detectedType string) string {
 // renderRaster decodes a browser-unopenable raster through the shared imaging
 // decoders, downsamples it, and re-encodes to a web-safe image: JPEG for
 // opaque content, PNG otherwise. An image over the imaging pixel ceiling
-// gets no preview.
+// or memory budget returns an error wrapping imaging.ErrTooLarge.
 func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) {
-	scaled, _, err := imaging.DecodeScaled(ctx, in.Reader, in.Filename, previewMaxEdge)
-	if errors.Is(err, imaging.ErrTooLarge) {
-		return Result{}, nil // too large — skip, fall back to icon
-	}
+	scaled, _, err := imaging.DecodeScaled(ctx, in.Reader, in.Size, in.Filename, previewMaxEdge)
 	if err != nil {
 		return Result{}, fmt.Errorf("preview decode: %w", err)
 	}

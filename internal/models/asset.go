@@ -96,7 +96,10 @@ type AssetFile struct {
 	// PreviewInterruptions counts the times the server stopped while this
 	// file's preview was rendering, since it was last queued by a request.
 	PreviewInterruptions int `gorm:"not null;default:0"`
-	CreatedAt            time.Time
+	// PreviewError says why the preview failed, for the user. Empty unless
+	// PreviewStatus is failed.
+	PreviewError string `gorm:"not null;default:''"`
+	CreatedAt    time.Time
 }
 
 func (AssetFile) TableName() string { return "asset_files" }

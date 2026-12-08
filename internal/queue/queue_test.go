@@ -426,7 +426,7 @@ func TestImportWorker_TimeoutOnLastAttemptMarksTheImportFailed(t *testing.T) {
 	events := ingest.NewBroadcaster()
 	ch, unsub := events.Subscribe(libID)
 	defer unsub()
-	w := &worker[ImportArgs]{kind: importKind(nil, ingest.Deps{DB: gdb, Storage: store, Broadcaster: events}, 1, 0)}
+	w := &worker[ImportArgs]{kind: importKind(nil, ingest.Deps{DB: gdb, Storage: store, Broadcaster: events}, 1, 0), stopping: func() bool { return false }}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()

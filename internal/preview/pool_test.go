@@ -187,6 +187,13 @@ func TestResumeInFlight_FailsAFileInterruptedTwice(t *testing.T) {
 	if got := status(); got != StatusFailed || jobs != 1 {
 		t.Fatalf("after two interruptions: status %q, %d jobs; want failed, still 1 job", got, jobs)
 	}
+	var failed models.AssetFile
+	if err := db.Where("asset_version_id = ?", versionID).First(&failed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if failed.PreviewError != interruptedReason {
+		t.Fatalf("failed with reason %q, want %q", failed.PreviewError, interruptedReason)
+	}
 
 	if _, err := Queue(context.Background(), db, nil, Job{LibraryID: libraryID, VersionID: versionID}); err != nil {
 		t.Fatalf("queue again: %v", err)

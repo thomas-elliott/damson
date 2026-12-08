@@ -13,7 +13,7 @@ import (
 func TestDecode_Tier2Formats(t *testing.T) {
 	for name, data := range imagingtest.Files(t) {
 		t.Run(name, func(t *testing.T) {
-			img, _, err := DecodeScaled(context.Background(), bytes.NewReader(data), name, 1024)
+			img, _, err := DecodeScaled(context.Background(), bytes.NewReader(data), int64(len(data)), name, 1024)
 			if err != nil {
 				t.Fatalf("decode: %v", err)
 			}
@@ -57,7 +57,7 @@ func TestDecode_RefusesHeadersOverTheCeiling(t *testing.T) {
 		"big.exr": exrDeclaring(t, 6000, 6000),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := DecodeScaled(context.Background(), bytes.NewReader(data), name, 1024); !errors.Is(err, ErrTooLarge) {
+			if _, _, err := DecodeScaled(context.Background(), bytes.NewReader(data), int64(len(data)), name, 1024); !errors.Is(err, ErrTooLarge) {
 				t.Fatalf("got %v, want ErrTooLarge", err)
 			}
 		})

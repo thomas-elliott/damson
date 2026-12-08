@@ -188,6 +188,7 @@ func (h *Handler) rescanThumbnail(c *gin.Context, libraryID uint, asset *models.
 			gen := &thumbnail.Generator{Storage: h.storage}
 			res, gerr := gen.Generate(c.Request.Context(), thumbnail.Input{
 				Reader:      blob,
+				Size:        candidate.SizeBytes,
 				Filename:    candidate.RelativePath,
 				ContentType: candidate.DetectedType,
 			}, thumbnail.Toggles{

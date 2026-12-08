@@ -48,6 +48,7 @@ func fetchGallery(ctx context.Context, deps Deps, assetID uint, urls []string) (
 		}
 		res, err := gen.Generate(ctx, thumbnail.Input{
 			Reader:      bytes.NewReader(imgBytes),
+			Size:        int64(len(imgBytes)),
 			Filename:    "gallery",
 			ContentType: contentType,
 		}, thumbnail.Toggles{Raster: true})

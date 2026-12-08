@@ -158,7 +158,7 @@ func (e *ZipExtractor) pickCover(ctx context.Context, candidates []*zip.File) (s
 		if err != nil {
 			continue
 		}
-		res, err := gen.Generate(ctx, thumbnail.Input{Reader: bytes.NewReader(data), Filename: f.Name}, thumbnail.Toggles{Raster: true})
+		res, err := gen.Generate(ctx, thumbnail.Input{Reader: bytes.NewReader(data), Filename: f.Name, Size: int64(len(data))}, thumbnail.Toggles{Raster: true})
 		if err == nil && res.ObjectKey != "" {
 			return res.ObjectKey, res.ContentType
 		}

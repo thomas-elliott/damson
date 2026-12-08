@@ -289,8 +289,11 @@ const (
 	defaultStoreLookupInterval   = 2 * time.Second
 	defaultAuditPurgeInterval    = 24 * time.Hour
 	defaultOrphanMinAge          = 7 * 24 * time.Hour
-	// defaultDecodeMemoryMiB fits an 8K texture of 16 bits a channel, decoded
-	// and scaled for its preview.
+	// defaultDecodeMemoryMiB fits an 8K JPEG, PNG or TIFF texture of 8 bits a
+	// channel, decoded and scaled for its preview, except a progressive JPEG
+	// without chroma subsampling. 8K PNGs and TIFFs of 16 bits a channel get
+	// no preview at it, and 16-bit TIFFs and 8K TGAs get neither preview nor
+	// thumbnail.
 	defaultDecodeMemoryMiB = 1024
 )
 

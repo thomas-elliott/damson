@@ -348,7 +348,7 @@ the next boot. Most deployments never change these defaults.
 |---|---|---|---|
 | `DAMSON_IMPORT_QUEUE_WORKERS` | number of CPUs | No | Concurrent import jobs (extract, thumbnail, enrich). Must be a whole number above zero. |
 | `DAMSON_PREVIEW_QUEUE_WORKERS` | number of CPUs | No | Concurrent preview-rendering jobs. Must be a whole number above zero. |
-| `DAMSON_DECODE_MEMORY_MIB` | `1024` | No | Memory, in MiB, that image decodes for thumbnails and previews may hold at once, whatever the worker counts. A decode waits for its share; an image that needs more than all of it gets no thumbnail or preview. Must be a whole number above zero. |
+| `DAMSON_DECODE_MEMORY_MIB` | `1024` | No | Memory, in MiB, that image decodes for thumbnails and previews may hold at once, whatever the worker counts. A decode waits for its share; an image that needs more than all of it gets no thumbnail or preview. At 1024, 8K JPEG, PNG and TIFF textures of 8 bits a channel get both, except progressive JPEGs without chroma subsampling. 8K PNGs and TIFFs of 16 bits a channel get no preview, and 16-bit TIFFs and 8K TGAs get neither. Must be a whole number above zero. |
 | `DAMSON_IMPORT_JOB_TIMEOUT` | `30m` | No | How long one import job may run before its context is cancelled. Go duration string. |
 | `DAMSON_PREVIEW_JOB_TIMEOUT` | `30m` | No | Same, for one preview job. |
 | `DAMSON_STORE_LOOKUP_INTERVAL` | `2s` | No | Minimum gap between two requests to the same storefront, across all callers. |

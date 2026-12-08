@@ -146,10 +146,13 @@ func run() error {
 		PreviewWorkers:    cfg.PreviewQueueWorkers,
 		ImportJobTimeout:  cfg.ImportJobTimeout,
 		PreviewJobTimeout: cfg.PreviewJobTimeout,
-		ImportDeps:        ingest.Deps{DB: gormDB, Storage: store, Broadcaster: broadcaster, Metadata: metaRegistry},
-		PreviewDeps:       preview.Deps{DB: gormDB, Storage: store, Broadcaster: previewBroadcaster},
-		StoreLookups:      storeLookups,
-		Logger:            slog.Default(),
+		// Half of Stop's time, so jobs cut short at shutdown have the rest
+		// to be snoozed rather than abandoned.
+		SoftStopTimeout: shutdownTimeout / 2,
+		ImportDeps:      ingest.Deps{DB: gormDB, Storage: store, Broadcaster: broadcaster, Metadata: metaRegistry},
+		PreviewDeps:     preview.Deps{DB: gormDB, Storage: store, Broadcaster: previewBroadcaster},
+		StoreLookups:    storeLookups,
+		Logger:          slog.Default(),
 	})
 	if err != nil {
 		return fmt.Errorf("queue init: %w", err)

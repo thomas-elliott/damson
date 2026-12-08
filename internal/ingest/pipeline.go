@@ -152,6 +152,11 @@ func Run(ctx context.Context, deps Deps, job Job) error {
 				"err", re.err)
 			return re
 		}
+		if err != nil && ctx.Err() != nil {
+			// The job was cut short, by its timeout or a shutdown, rather
+			// than failed by its input: the queue runs it again.
+			return err
+		}
 		if err != nil {
 			return fail(err.Error())
 		}
@@ -245,7 +250,7 @@ func chooseCover(ctx context.Context, deps Deps, jc *jobContext) error {
 		Audio:  jc.settings.ThumbnailsAudioEnabled,
 		Font:   jc.settings.ThumbnailsFontEnabled,
 	}
-	filename, contentType := looseSourceMetadata(deps.DB.WithContext(ctx), jc.version.ID, jc.asset.Name)
+	filename, contentType, size := looseSourceMetadata(deps.DB.WithContext(ctx), jc.version.ID, jc.asset.Name)
 	blob, err := OpenOriginal(ctx, deps.Storage, jc.version)
 	if err != nil {
 		slog.Warn("imports: fetch blob for thumbnail", "err", err, "object_key", jc.version.OriginalPackageObjectKey)
@@ -255,6 +260,7 @@ func chooseCover(ctx context.Context, deps Deps, jc *jobContext) error {
 	gen := &thumbnail.Generator{Storage: deps.Storage}
 	res, err := gen.Generate(ctx, thumbnail.Input{
 		Reader:      blob,
+		Size:        size,
 		Filename:    filename,
 		ContentType: contentType,
 	}, toggles)
@@ -387,17 +393,17 @@ func newJobContext(asset models.Asset, version models.AssetVersion) jobContext {
 	}
 }
 
-// looseSourceMetadata best-effort recovers a filename + content type for
+// looseSourceMetadata best-effort recovers a filename, content type and size for
 // thumbnail generation against a loose upload's retained blob. If the
 // asset_files row already exists (e.g. resumed run) we use it; otherwise
-// fall back to the asset name + empty content type.
-func looseSourceMetadata(db *gorm.DB, versionID uint, fallbackName string) (string, string) {
+// fall back to the asset name, an empty content type and an unknown size.
+func looseSourceMetadata(db *gorm.DB, versionID uint, fallbackName string) (string, string, int64) {
 	var f models.AssetFile
 	err := db.Where("asset_version_id = ?", versionID).First(&f).Error
 	if err == nil {
-		return f.RelativePath, f.DetectedType
+		return f.RelativePath, f.DetectedType, f.SizeBytes
 	}
-	return fallbackName, ""
+	return fallbackName, "", 0
 }
 
 func publishStage(deps Deps, jc jobContext, stage, errMsg string) {

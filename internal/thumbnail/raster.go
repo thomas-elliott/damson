@@ -27,7 +27,7 @@ const jpegQuality = 85
 // what they've dropped, so we inspect the decoded image rather than trust
 // the input content type.
 func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) {
-	scaled, fmtName, err := imaging.DecodeScaled(ctx, in.Reader, in.Filename, resampleMaxEdge)
+	scaled, fmtName, err := imaging.DecodeScaled(ctx, in.Reader, in.Size, in.Filename, resampleMaxEdge)
 	if errors.Is(err, imaging.ErrTooLarge) {
 		return Result{}, nil // no thumbnail: the placeholder shows
 	}
