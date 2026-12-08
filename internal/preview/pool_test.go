@@ -138,3 +138,68 @@ func TestQueueNewlySupported_QueuesOnlyRenderableFilesWherePreviewsAreOn(t *test
 		}
 	}
 }
+
+// recordingEnqueuer counts the jobs it is handed and runs none of them.
+type recordingEnqueuer struct{ jobs *int }
+
+func (e recordingEnqueuer) Enqueue(*gorm.DB, Job) error {
+	*e.jobs++
+	return nil
+}
+
+// A file the server keeps stopping on, as one that runs it out of memory
+// does, is failed at its second interruption instead of queued forever. A
+// person queueing it again starts the count again.
+func TestResumeInFlight_FailsAFileInterruptedTwice(t *testing.T) {
+	db := newProcessDB(t)
+	store := newTestStorage(t)
+	const libraryID = 5
+	versionID := seedRenderableFile(t, db, store, libraryID, StatusProcessing)
+	jobs := 0
+	enq := recordingEnqueuer{&jobs}
+
+	status := func() string {
+		t.Helper()
+		var f models.AssetFile
+		if err := db.Where("asset_version_id = ?", versionID).First(&f).Error; err != nil {
+			t.Fatal(err)
+		}
+		return f.PreviewStatus
+	}
+	// interruptedBoot leaves the file rendering, as a server that stopped
+	// mid-render does, and boots again.
+	interruptedBoot := func() {
+		t.Helper()
+		if err := db.Model(&models.AssetFile{}).Where("asset_version_id = ?", versionID).
+			Update("preview_status", StatusProcessing).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResumeInFlight(context.Background(), db, enq); err != nil {
+			t.Fatalf("resume: %v", err)
+		}
+	}
+
+	interruptedBoot()
+	if got := status(); got != StatusQueued || jobs != 1 {
+		t.Fatalf("after one interruption: status %q, %d jobs; want queued, 1 job", got, jobs)
+	}
+	interruptedBoot()
+	if got := status(); got != StatusFailed || jobs != 1 {
+		t.Fatalf("after two interruptions: status %q, %d jobs; want failed, still 1 job", got, jobs)
+	}
+	var failed models.AssetFile
+	if err := db.Where("asset_version_id = ?", versionID).First(&failed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if failed.PreviewError != interruptedReason {
+		t.Fatalf("failed with reason %q, want %q", failed.PreviewError, interruptedReason)
+	}
+
+	if _, err := Queue(context.Background(), db, nil, Job{LibraryID: libraryID, VersionID: versionID}); err != nil {
+		t.Fatalf("queue again: %v", err)
+	}
+	interruptedBoot()
+	if got := status(); got != StatusQueued {
+		t.Fatalf("one interruption after being queued again: status %q, want queued", got)
+	}
+}

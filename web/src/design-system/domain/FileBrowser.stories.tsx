@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
+import { expect, within } from "storybook/test";
 
 import { contrastDebt } from "@/design-system/_a11yDebt";
 
@@ -260,6 +261,32 @@ export const DetailPanel: Story = {
         />
       </div>
     );
+  },
+};
+
+/** A file whose preview failed shows why, beside its status. */
+export const DetailPanelFailedPreview: Story = {
+  parameters: { layout: "fullscreen" },
+  render: function DetailPanelFailedPreviewStory() {
+    const index = ALL_FILES.findIndex((x) => x.ftype === "texture");
+    const node = ALL_FILES[index];
+    return (
+      <div className="h-[600px] w-[420px]">
+        <FileDetailPanel
+          assetName="PolygonFantasyKingdom"
+          node={node}
+          dir={node.dir}
+          index={index}
+          total={ALL_FILES.length}
+          previewStatus="failed"
+          previewError="too large to preview"
+          onRequeuePreview={() => {}}
+        />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText("too large to preview")).toBeVisible();
   },
 };
 

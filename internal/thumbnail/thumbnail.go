@@ -44,6 +44,8 @@ type Input struct {
 	Reader      io.Reader
 	Filename    string
 	ContentType string // best-effort mime from upload; may be empty
+	// Size is the file's length in bytes, or 0 when it is unknown.
+	Size int64
 }
 
 // Toggles mirror the per-category switches on library_settings. When a

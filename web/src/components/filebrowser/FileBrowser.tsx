@@ -76,6 +76,7 @@ export function FileBrowser({
           detected_type: f.detected_type,
           preview_object_key: f.preview_object_key,
           preview_status: f.preview_status,
+          preview_error: f.preview_error,
         })),
       ),
     [asset?.files],
@@ -427,6 +428,7 @@ export function FileBrowser({
               }
             }}
             previewStatus={openFile.previewStatus}
+            previewError={openFile.previewError}
             onRequeuePreview={
               openFile.id != null && openFile.previewStatus !== "unsupported"
                 ? () => requeueFile.mutate({ assetId, fileId: openFile.id! })

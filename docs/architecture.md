@@ -303,13 +303,28 @@ licence is saved as `custom`, because `StatusFor` ignores the attributes of an `
 - Previews (`internal/preview`) are one larger, browser-safe image per file, made on the
   `preview` queue. `asset_files.preview_status` moves through `unsupported` | `queued` |
   `processing` | `done` | `failed`. A re-render keeps the old derivative until the new one is done.
+  A failed file records why in `asset_files.preview_error`, which the file panel shows.
 
 `internal/imaging` is the shared decoder. It rejects any image above its pixel ceiling.
+`DecodeScaled` decodes and scales in one call, under a memory budget the whole process shares
+(`DAMSON_DECODE_MEMORY_MIB`). It estimates the decode and the scale from the image's header, waits
+for that much of the budget, and returns only the scaled image. An image that needs more than all
+of the budget is refused, as one over the ceiling is. Callers pass the file's size, so a decoder that
+holds the whole file (TIFF, TGA, EXR) is costed by the file. At most 1 MiB is read to find a header
+before the budget is taken. A file whose header lies further in, as in a TIFF written with its
+directory at the end, is read whole under a share the size of the file, one such file at a time.
 
 ### Traps
 
 - After writing a version's `asset_files`, hand the version to `preview.Queue`. New rows default
   to `unsupported`, and nothing else will queue them.
+- Decode images only through `imaging.DecodeScaled`. A decode outside it is outside the budget,
+  and one large texture is hundreds of MiB.
+- When you add a format or change a decoder, add it to
+  `TestDecodeScaled_CostCoversWhatTheDecodeHolds`. The budget is only as good as each format's
+  estimate, and decoders hold more than their image: TIFF, TGA and EXR hold the whole file.
+- Pass the file's size to `DecodeScaled` when you have it. Without it, the whole-file decoders are
+  costed from their pixels, which a layered or padded file can exceed.
 
 ## Background jobs
 
@@ -324,13 +339,30 @@ Each job kind is one `kind` in `queue.go`: how it runs, the `fail` that marks it
 River gives up, and the boot sweep that re-enqueues every row left non-terminal. `Queue.Resume` runs
 every sweep at boot.
 
+At shutdown, `Queue.Stop` lets running jobs finish for the soft stop timeout, then cancels them.
+A cancelled job is snoozed: it runs again at the next start without counting an attempt, and a
+preview puts the file it was rendering back to `queued`. A shutdown is therefore not a death.
+
+A job still running when its process dies stays `running` until River's rescuer retries it, five
+minutes after the longest job timeout, and records the death in the job's errors. River cannot tell
+a dead job from a live one, so the margin gives a job whose timeout has fired time to return. An
+import or store lookup that has died with the process twice is marked failed instead of run again.
+Previews count deaths per file instead, in `asset_files.preview_interruptions`: the boot sweep fails
+a file left `processing` for the second time, logs it, and records the reason, and queueing the file
+again resets the count. Without these limits, a job that runs the server out of memory kills it on
+every retry and again after every boot.
+
 ### Traps
 
 - For an error no retry fixes, mark the row failed before returning. The kind's `terminal` check
   reads the row and cancels the job. Any other error is retried.
 - Pass the transaction that creates the row to `Enqueue`. An enqueue after the commit is lost if
   the process dies in between, and one before it outlives a rollback.
+- A job's `run` must return its context's error when the context ends, not nil and not a failed
+  row: the worker snoozes it at shutdown and River retries it after a timeout.
 - Keep `store_lookup` at one worker. The single worker keeps Damson to one caller per store.
+- Keep `rescuedError` in `queue.go` equal to the error River's rescuer writes.
+  `TestQueue_ImportKilledTwiceIsFailed` fails when a River upgrade changes it.
 
 ## Search
 

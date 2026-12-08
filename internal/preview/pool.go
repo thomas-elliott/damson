@@ -2,6 +2,8 @@ package preview
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -20,16 +22,47 @@ type Job struct {
 	FileID    uint
 }
 
-// ResumeInFlight recovers preview work interrupted by a crash or deploy. Files
-// stuck in 'processing' are reset to 'queued' (the worker died mid-render), then
-// every version with queued files is re-enqueued through enq. ProcessVersion is
+// maxInterruptions is how many times the server may stop while a file's
+// preview renders before the file is marked failed rather than queued again.
+const maxInterruptions = 2
+
+// interruptedReason is the reason a file fails at maxInterruptions.
+var interruptedReason = fmt.Sprintf("the server stopped %d times while rendering it", maxInterruptions)
+
+// ResumeInFlight recovers preview work interrupted by a crash. A file stuck in
+// 'processing' was rendering when the server died, since a clean shutdown
+// puts the file it cuts short back to 'queued' itself. The file goes back to
+// 'queued', or to 'failed' with interruptedReason once that has happened
+// maxInterruptions times, so a file that runs the server out of memory stops
+// being retried. Each file failed so is logged. Then every
+// version with queued files is re-enqueued through enq. ProcessVersion is
 // idempotent — content-addressed derivatives mean a re-run is cheap and safe;
 // the River enqueuer additionally dedupes so this is safe to run every boot.
 func ResumeInFlight(ctx context.Context, db *gorm.DB, enq Enqueuer) (int, error) {
-	if err := db.WithContext(ctx).Model(&models.AssetFile{}).
-		Where("preview_status = ?", StatusProcessing).
-		Update("preview_status", StatusQueued).Error; err != nil {
+	// Each SET expression reads the row as it was, before this update.
+	var interrupted []struct {
+		ID            uint
+		RelativePath  string
+		PreviewStatus string
+	}
+	if err := db.WithContext(ctx).Raw(`UPDATE asset_files
+		SET preview_interruptions = preview_interruptions + 1,
+		    preview_status = CASE WHEN preview_interruptions + 1 >= ? THEN ? ELSE ? END,
+		    preview_error = CASE WHEN preview_interruptions + 1 >= ? THEN ? ELSE preview_error END,
+		    preview_updated_at = ?
+		WHERE preview_status = ?
+		RETURNING id, relative_path, preview_status`,
+		maxInterruptions, StatusFailed, StatusQueued,
+		maxInterruptions, interruptedReason,
+		time.Now().UTC(), StatusProcessing).Scan(&interrupted).Error; err != nil {
 		return 0, err
+	}
+	for _, f := range interrupted {
+		if f.PreviewStatus != StatusFailed {
+			continue
+		}
+		slog.Warn("preview: failed after the server stopped while rendering it",
+			"file_id", f.ID, "path", f.RelativePath, "times", maxInterruptions)
 	}
 
 	type ref struct {

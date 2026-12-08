@@ -9,8 +9,6 @@ import (
 	"image/jpeg"
 	"image/png"
 
-	"golang.org/x/image/draw"
-
 	"github.com/thomas-elliott/damson/internal/imaging"
 )
 
@@ -29,7 +27,7 @@ const jpegQuality = 85
 // what they've dropped, so we inspect the decoded image rather than trust
 // the input content type.
 func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) {
-	src, fmtName, err := imaging.Decode(in.Reader, in.Filename)
+	scaled, fmtName, err := imaging.DecodeScaled(ctx, in.Reader, in.Size, in.Filename, resampleMaxEdge)
 	if errors.Is(err, imaging.ErrTooLarge) {
 		return Result{}, nil // no thumbnail: the placeholder shows
 	}
@@ -37,7 +35,6 @@ func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) 
 		return Result{}, fmt.Errorf("raster decode: %w", err)
 	}
 
-	scaled := resample(src, resampleMaxEdge)
 	useJPEG := pickJPEG(scaled, fmtName)
 
 	var buf bytes.Buffer
@@ -59,35 +56,6 @@ func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) 
 		return Result{}, err
 	}
 	return Result{ObjectKey: key, ContentType: contentType, Category: "raster"}, nil
-}
-
-// resample downscales src so its longer edge equals max, preserving aspect
-// ratio. If src is already smaller we leave it alone — upscaling a tiny
-// icon produces a blurry mess, and the frontend is fine with whatever ratio
-// we hand back.
-func resample(src image.Image, max int) image.Image {
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= max && h <= max {
-		return src
-	}
-	var tw, th int
-	if w >= h {
-		tw = max
-		th = h * max / w
-	} else {
-		th = max
-		tw = w * max / h
-	}
-	if tw <= 0 {
-		tw = 1
-	}
-	if th <= 0 {
-		th = 1
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, tw, th))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
-	return dst
 }
 
 // pickJPEG decides JPEG vs PNG for the encoded thumbnail. JPEG is reserved

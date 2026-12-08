@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/thomas-elliott/damson/internal/imaging"
 	"github.com/thomas-elliott/damson/internal/library"
 	"github.com/thomas-elliott/damson/internal/models"
 	"github.com/thomas-elliott/damson/internal/storage"
@@ -65,15 +66,19 @@ func Queue(ctx context.Context, db *gorm.DB, enq Enqueuer, job Job) (int, error)
 	return queued, err
 }
 
-// FailJob marks the files a job left queued or processing failed, once the
-// queue has given up on it.
-func FailJob(ctx context.Context, db *gorm.DB, job Job) error {
+// FailJob marks the files a job left queued or processing failed, with
+// reason, once the queue has given up on it.
+func FailJob(ctx context.Context, db *gorm.DB, job Job, reason string) error {
 	q := db.WithContext(ctx).Model(&models.AssetFile{}).
 		Where("asset_version_id = ? AND preview_status IN ?", job.VersionID, []string{StatusQueued, StatusProcessing})
 	if job.FileID != 0 {
 		q = q.Where("id = ?", job.FileID)
 	}
-	return q.Updates(map[string]any{"preview_status": StatusFailed, "preview_updated_at": time.Now().UTC()}).Error
+	return q.Updates(map[string]any{
+		"preview_status":     StatusFailed,
+		"preview_error":      reason,
+		"preview_updated_at": time.Now().UTC(),
+	}).Error
 }
 
 // markQueued classifies a version's files and writes their starting preview
@@ -100,7 +105,10 @@ func markQueued(tx *gorm.DB, versionID, fileID uint) (int, error) {
 			Where("id = ?", f.ID).
 			Updates(map[string]any{
 				"preview_status":     status,
+				"preview_error":      "",
 				"preview_updated_at": time.Now().UTC(),
+				// A request starts the file's count of interruptions again.
+				"preview_interruptions": 0,
 			}).Error; err != nil {
 			return queued, err
 		}
@@ -111,8 +119,10 @@ func markQueued(tx *gorm.DB, versionID, fileID uint) (int, error) {
 // ProcessVersion renders previews for a version's queued files, driving each
 // from queued → processing → done/failed and publishing a rollup after every
 // transition. With fileID != 0 only that file is processed (single-file
-// requeue). Best-effort per file: a render error marks the file failed and
-// moves on, never aborting the batch.
+// requeue). Best-effort per file: a render error marks the file failed, with
+// its reason, and moves on, never aborting the batch. When ctx ends, by the
+// job's timeout or a shutdown, the file being rendered goes back to queued
+// with the rest, and ctx's error is returned so the queue runs the job again.
 func ProcessVersion(ctx context.Context, deps Deps, libraryID, versionID, fileID uint) error {
 	gen := &Generator{Storage: deps.Storage}
 
@@ -133,30 +143,41 @@ func ProcessVersion(ctx context.Context, deps Deps, libraryID, versionID, fileID
 	}
 
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Only flip the status while rendering — leave any existing derivative
 		// key in place so a requeue doesn't flash the UI to "no preview".
 		deps.setStatus(ctx, f.ID, StatusProcessing)
 		deps.publish(ctx, libraryID, versionID)
 
-		key, ctype, ok := render(ctx, gen, deps.Storage, f)
-		if ok {
+		key, ctype, reason := render(ctx, gen, deps.Storage, f)
+		switch {
+		case reason == "":
 			deps.setDone(ctx, f.ID, key, ctype)
-		} else {
-			deps.setStatus(ctx, f.ID, StatusFailed)
+		case ctx.Err() != nil:
+			// The file did not fail: the job was cut short.
+			err := ctx.Err()
+			ctx := context.WithoutCancel(ctx)
+			deps.setStatus(ctx, f.ID, StatusQueued)
+			deps.publish(ctx, libraryID, versionID)
+			return err
+		default:
+			deps.setFailed(ctx, f.ID, reason)
 		}
 		deps.publish(ctx, libraryID, versionID)
 	}
 	return nil
 }
 
-// render fetches a file's bytes and produces its derivative. Returns ok=false
-// (the caller marks the file failed) on any fetch/render error or when the
-// renderer declines to produce output (e.g. dimensions over the bomb ceiling).
-func render(ctx context.Context, gen *Generator, store storage.Service, f models.AssetFile) (key, contentType string, ok bool) {
+// render fetches a file's bytes and produces its derivative. It returns the
+// reason the file failed, for the user, on any fetch or render error or when
+// the renderer declines to produce output; or "" with the derivative.
+func render(ctx context.Context, gen *Generator, store storage.Service, f models.AssetFile) (key, contentType, reason string) {
 	blob, err := store.Get(ctx, storage.Blobs, f.ObjectKey)
 	if err != nil {
 		slog.Warn("preview: fetch blob", "err", err, "object_key", f.ObjectKey)
-		return "", "", false
+		return "", "", "the stored file could not be read"
 	}
 	defer blob.Close()
 
@@ -164,20 +185,25 @@ func render(ctx context.Context, gen *Generator, store storage.Service, f models
 		Reader:       blob,
 		Filename:     f.RelativePath,
 		DetectedType: f.DetectedType,
+		Size:         f.SizeBytes,
 	})
+	if errors.Is(err, imaging.ErrTooLarge) {
+		slog.Info("preview: too large", "path", f.RelativePath)
+		return "", "", "too large to preview"
+	}
 	if err != nil {
 		slog.Warn("preview: generate", "err", err, "path", f.RelativePath)
-		return "", "", false
+		return "", "", "the file could not be rendered"
 	}
 	if res.ObjectKey == "" {
 		slog.Warn("preview: no derivative produced", "path", f.RelativePath)
-		return "", "", false
+		return "", "", "no preview was produced"
 	}
-	return res.ObjectKey, res.ContentType, true
+	return res.ObjectKey, res.ContentType, ""
 }
 
 // setStatus persists a file's preview status without touching its derivative
-// key — used for the processing and failed transitions, so an existing preview
+// key — used for the processing and queued transitions, so an existing preview
 // survives a requeue until a fresh one overwrites it on 'done'.
 func (d Deps) setStatus(ctx context.Context, fileID uint, status string) {
 	if err := d.DB.WithContext(ctx).Model(&models.AssetFile{}).
@@ -190,6 +216,20 @@ func (d Deps) setStatus(ctx context.Context, fileID uint, status string) {
 	}
 }
 
+// setFailed records a failed render and its reason, keeping any existing
+// derivative.
+func (d Deps) setFailed(ctx context.Context, fileID uint, reason string) {
+	if err := d.DB.WithContext(ctx).Model(&models.AssetFile{}).
+		Where("id = ?", fileID).
+		Updates(map[string]any{
+			"preview_status":     StatusFailed,
+			"preview_error":      reason,
+			"preview_updated_at": time.Now().UTC(),
+		}).Error; err != nil {
+		slog.Warn("preview: persist failed", "err", err, "file_id", fileID)
+	}
+}
+
 // setDone records a successful render: status plus the new derivative key and
 // content type, in one write.
 func (d Deps) setDone(ctx context.Context, fileID uint, key, contentType string) {
@@ -197,6 +237,7 @@ func (d Deps) setDone(ctx context.Context, fileID uint, key, contentType string)
 		Where("id = ?", fileID).
 		Updates(map[string]any{
 			"preview_status":       StatusDone,
+			"preview_error":        "",
 			"preview_object_key":   key,
 			"preview_content_type": contentType,
 			"preview_updated_at":   time.Now().UTC(),

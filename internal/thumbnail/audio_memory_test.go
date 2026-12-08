@@ -6,7 +6,8 @@ import (
 	"io"
 	"runtime"
 	"testing"
-	"time"
+
+	"github.com/thomas-elliott/damson/internal/imaging/imagingtest"
 )
 
 // patternReader yields n bytes of a repeating pattern without holding them,
@@ -64,34 +65,6 @@ func largeMP3(frames int64) io.Reader {
 
 func bytesReader(b []byte) io.Reader { return &patternReader{pattern: b, n: int64(len(b))} }
 
-// peakHeap runs fn while sampling the live heap, and returns how far it rose
-// above where it started.
-func peakHeap(fn func()) uint64 {
-	runtime.GC()
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
-	base, peak := ms.HeapAlloc, ms.HeapAlloc
-	done := make(chan struct{})
-	sampled := make(chan struct{})
-	go func() {
-		defer close(sampled)
-		var m runtime.MemStats
-		for {
-			select {
-			case <-done:
-				return
-			case <-time.After(2 * time.Millisecond):
-				runtime.ReadMemStats(&m)
-				peak = max(peak, m.HeapAlloc)
-			}
-		}
-	}()
-	fn()
-	close(done)
-	<-sampled
-	return peak - base
-}
-
 // A long audio file is rendered without holding its samples: the live memory
 // a waveform takes must not grow with the file. Before streaming, a 256 MiB
 // WAV held over 700 MiB at once.
@@ -110,7 +83,7 @@ func TestGenerator_Audio_LargeFilesStayWithinMemory(t *testing.T) {
 			g := &Generator{Storage: newTestStorage(t)}
 			var res Result
 			var err error
-			grew := peakHeap(func() {
+			grew := imagingtest.PeakHeap(func() {
 				res, err = g.Generate(context.Background(), Input{Reader: tc.in(), Filename: tc.file}, Toggles{Audio: true})
 			})
 			if err != nil || res.ObjectKey == "" {

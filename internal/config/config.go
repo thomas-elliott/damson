@@ -71,6 +71,10 @@ type Config struct {
 	ImportQueueWorkers  int
 	PreviewQueueWorkers int
 
+	// DecodeMemoryMiB is the memory, in MiB, that every image decode in the
+	// process may hold at once, across thumbnails and previews.
+	DecodeMemoryMiB int
+
 	// ImportJobTimeout / PreviewJobTimeout bound how long a single job may run
 	// before its context is cancelled. Unset (zero) means the queue default
 	// (30 min). Imports can be multi-GB, hence the generous default.
@@ -131,6 +135,7 @@ func Load() (Config, error) {
 		GinMode:               os.Getenv("GIN_MODE"),
 		ImportQueueWorkers:    l.positiveInt("DAMSON_IMPORT_QUEUE_WORKERS", runtime.GOMAXPROCS(0)),
 		PreviewQueueWorkers:   l.positiveInt("DAMSON_PREVIEW_QUEUE_WORKERS", runtime.GOMAXPROCS(0)),
+		DecodeMemoryMiB:       l.positiveInt("DAMSON_DECODE_MEMORY_MIB", defaultDecodeMemoryMiB),
 		ImportJobTimeout:      l.duration("DAMSON_IMPORT_JOB_TIMEOUT", 0),
 		PreviewJobTimeout:     l.duration("DAMSON_PREVIEW_JOB_TIMEOUT", 0),
 		AuditPurgeInterval:    l.duration("DAMSON_AUDIT_PURGE_INTERVAL", defaultAuditPurgeInterval),
@@ -284,6 +289,12 @@ const (
 	defaultStoreLookupInterval   = 2 * time.Second
 	defaultAuditPurgeInterval    = 24 * time.Hour
 	defaultOrphanMinAge          = 7 * 24 * time.Hour
+	// defaultDecodeMemoryMiB fits an 8K JPEG, PNG or TIFF texture of 8 bits a
+	// channel, decoded and scaled for its preview, except a progressive JPEG
+	// without chroma subsampling. 8K PNGs and TIFFs of 16 bits a channel get
+	// no preview at it, and 16-bit TIFFs and 8K TGAs get neither preview nor
+	// thumbnail.
+	defaultDecodeMemoryMiB = 1024
 )
 
 // parseList splits a comma-separated value, dropping blank entries.

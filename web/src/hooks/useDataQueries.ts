@@ -215,6 +215,8 @@ export interface AssetFileView {
   preview_object_key?: string;
   /** First-class preview state: unsupported | queued | processing | done | failed. */
   preview_status?: PreviewStatus;
+  /** Why the preview failed, for the user. Present only when preview_status is failed. */
+  preview_error?: string;
 }
 
 export interface AssetTagView {

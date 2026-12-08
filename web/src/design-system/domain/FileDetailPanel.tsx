@@ -28,6 +28,8 @@ export interface FileDetailPanelProps {
   onDownload?: () => void;
   /** Current backend preview status, shown as a detail row when present. */
   previewStatus?: string;
+  /** Why the preview failed, shown beside a failed status. */
+  previewError?: string;
   /** When provided, renders a "Regenerate preview" action for this file. */
   onRequeuePreview?: () => void;
   /** Disables the regenerate action while a requeue request is in flight. */
@@ -59,6 +61,7 @@ export function FileDetailPanel({
   onClose,
   onDownload,
   previewStatus,
+  previewError,
   onRequeuePreview,
   requeuePending,
   previewUrl,
@@ -140,6 +143,9 @@ export function FileDetailPanel({
                 { key: "Size", value: formatBytes(node.size), mono: true },
                 ...(node.modified ? [{ key: "Modified", value: node.modified, mono: true }] : []),
                 ...(previewStatus ? [{ key: "Preview", value: previewStatus, mono: true }] : []),
+                ...(previewStatus === "failed" && previewError
+                  ? [{ key: "Reason", value: previewError }]
+                  : []),
               ]}
             />
           </Section>
