@@ -33,6 +33,7 @@ import (
 	"github.com/thomas-elliott/damson/internal/db"
 	"github.com/thomas-elliott/damson/internal/enrich"
 	"github.com/thomas-elliott/damson/internal/handlers/api"
+	"github.com/thomas-elliott/damson/internal/imaging"
 	"github.com/thomas-elliott/damson/internal/ingest"
 	"github.com/thomas-elliott/damson/internal/metadata"
 	"github.com/thomas-elliott/damson/internal/models"
@@ -134,6 +135,8 @@ func run() error {
 	metaRegistry := metadata.Default(metadata.ClientOptions{StoreLookupInterval: cfg.StoreLookupInterval})
 	storeLookups := &enrich.Lookups{DB: gormDB, Storage: store, Metadata: metaRegistry}
 
+	imaging.SetMemoryBudget(int64(cfg.DecodeMemoryMiB) << 20)
+
 	// River-backed job queue. queue.New wires the import→preview handoff through
 	// River internally, so imports enqueue preview work on the preview queue.
 	jobQueue, err := queue.New(startupCtx, queue.Config{
@@ -201,7 +204,7 @@ func run() error {
 	if err := jobQueue.Start(context.Background()); err != nil {
 		return fmt.Errorf("queue start: %w", err)
 	}
-	slog.Info("job queue started", "import_workers", cfg.ImportQueueWorkers, "preview_workers", cfg.PreviewQueueWorkers)
+	slog.Info("job queue started", "import_workers", cfg.ImportQueueWorkers, "preview_workers", cfg.PreviewQueueWorkers, "decode_memory_mib", cfg.DecodeMemoryMiB)
 
 	srv, stopStreams := newHTTPServer(cfg.ListenAddr, r)
 

@@ -24,7 +24,6 @@ import (
 
 	"github.com/srwiley/oksvg"
 	"github.com/srwiley/rasterx"
-	"golang.org/x/image/draw"
 
 	"github.com/thomas-elliott/damson/internal/imaging"
 	"github.com/thomas-elliott/damson/internal/storage"
@@ -94,7 +93,7 @@ func classify(filename, detectedType string) string {
 // opaque content, PNG otherwise. An image over the imaging pixel ceiling
 // gets no preview.
 func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) {
-	src, _, err := imaging.Decode(in.Reader, in.Filename)
+	scaled, _, err := imaging.DecodeScaled(ctx, in.Reader, in.Filename, previewMaxEdge)
 	if errors.Is(err, imaging.ErrTooLarge) {
 		return Result{}, nil // too large — skip, fall back to icon
 	}
@@ -102,7 +101,6 @@ func (g *Generator) renderRaster(ctx context.Context, in Input) (Result, error) 
 		return Result{}, fmt.Errorf("preview decode: %w", err)
 	}
 
-	scaled := resample(src, previewMaxEdge)
 	var buf bytes.Buffer
 	var contentType string
 	if isOpaque(scaled) {
@@ -166,20 +164,6 @@ func svgTarget(vbW, vbH float64, maxEdge int) (int, int) {
 		return maxEdge, int(float64(maxEdge) * vbH / vbW)
 	}
 	return int(float64(maxEdge) * vbW / vbH), maxEdge
-}
-
-// resample scales src down so its longer edge is at most maxEdge, preserving
-// aspect ratio. Images already within bounds pass through untouched.
-func resample(src image.Image, maxEdge int) image.Image {
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= maxEdge && h <= maxEdge {
-		return src
-	}
-	scale := float64(maxEdge) / float64(max(w, h))
-	dst := image.NewRGBA(image.Rect(0, 0, int(float64(w)*scale), int(float64(h)*scale)))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
-	return dst
 }
 
 func isOpaque(img image.Image) bool {

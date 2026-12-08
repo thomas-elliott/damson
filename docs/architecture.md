@@ -305,11 +305,21 @@ licence is saved as `custom`, because `StatusFor` ignores the attributes of an `
   `processing` | `done` | `failed`. A re-render keeps the old derivative until the new one is done.
 
 `internal/imaging` is the shared decoder. It rejects any image above its pixel ceiling.
+`DecodeScaled` decodes and scales in one call, under a memory budget the whole process shares
+(`DAMSON_DECODE_MEMORY_MIB`). It estimates the decode and the scale from the image's header, waits
+for that much of the budget, and returns only the scaled image. An image that needs more than all
+of the budget is refused, as one over the ceiling is. An EXR file has to be read whole before its
+header, so it takes the whole budget.
 
 ### Traps
 
 - After writing a version's `asset_files`, hand the version to `preview.Queue`. New rows default
   to `unsupported`, and nothing else will queue them.
+- Decode images only through `imaging.DecodeScaled`. A decode outside it is outside the budget,
+  and one large texture is hundreds of MiB.
+- When you add a format or change a decoder, add it to
+  `TestDecodeScaled_CostCoversWhatTheDecodeHolds`. The budget is only as good as each format's
+  estimate, and decoders hold more than their image: TIFF and TGA hold the whole file.
 
 ## Background jobs
 

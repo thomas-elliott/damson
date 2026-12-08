@@ -87,7 +87,7 @@ func PSD(t *testing.T, w, h uint32) []byte {
 	be(uint32(0)) // image resources
 	be(uint32(0)) // layer and mask information
 	be(uint16(0)) // image data: raw
-	if uint64(w)*uint64(h) > 1<<20 {
+	if uint64(w)*uint64(h) > 1<<22 {
 		return b.Bytes()
 	}
 	plane := int(w * h)

@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"hash/crc32"
 	"testing"
+
+	"github.com/thomas-elliott/damson/internal/imaging/imagingtest"
 )
 
 // bombPNG is a valid w×h greyscale PNG of zeros: a few hundred KiB on disk
@@ -50,7 +52,7 @@ func TestGenerator_Raster_RefusesImagesOver100Megapixels(t *testing.T) {
 	g := &Generator{Storage: newTestStorage(t)}
 	var res Result
 	var err error
-	grew := peakHeap(func() {
+	grew := imagingtest.PeakHeap(func() {
 		res, err = g.Generate(context.Background(), Input{
 			Reader: bytes.NewReader(bombPNG(t, 20_000, 20_000)), Filename: "huge.png", ContentType: "image/png",
 		}, Toggles{Raster: true})
