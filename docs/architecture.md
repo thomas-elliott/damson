@@ -334,6 +334,13 @@ Each job kind is one `kind` in `queue.go`: how it runs, the `fail` that marks it
 River gives up, and the boot sweep that re-enqueues every row left non-terminal. `Queue.Resume` runs
 every sweep at boot.
 
+A job still running when its process dies stays `running` until River's rescuer retries it, about
+half an hour later, and records the death in the job's errors. An import or store lookup that has
+died with the process twice is marked failed instead of run again. Previews count deaths per file
+instead, in `asset_files.preview_interruptions`: the boot sweep fails a file left `processing` for
+the second time, and queueing the file again resets the count. Without these limits, a job that
+runs the server out of memory kills it on every retry and again after every boot.
+
 ### Traps
 
 - For an error no retry fixes, mark the row failed before returning. The kind's `terminal` check
@@ -341,6 +348,8 @@ every sweep at boot.
 - Pass the transaction that creates the row to `Enqueue`. An enqueue after the commit is lost if
   the process dies in between, and one before it outlives a rollback.
 - Keep `store_lookup` at one worker. The single worker keeps Damson to one caller per store.
+- Keep `rescuedError` in `queue.go` equal to the error River's rescuer writes.
+  `TestQueue_ImportKilledTwiceIsFailed` fails when a River upgrade changes it.
 
 ## Search
 

@@ -11,6 +11,7 @@ package queue
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -22,6 +23,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverdatabasesql"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
+	"github.com/riverqueue/river/rivertype"
 	"gorm.io/gorm"
 
 	"github.com/thomas-elliott/damson/internal/db"
@@ -45,6 +47,34 @@ const storeLookupTimeout = 45 * time.Minute
 // DefaultJobTimeout is the per-job ceiling when a queue timeout is unset.
 // Generous because imports can be multi-GB.
 const DefaultJobTimeout = 30 * time.Minute
+
+// rescueStuckJobsAfter is how long a job may sit running, with no worker
+// holding it, before River retries it. River waits for each job's own timeout
+// as well, so this only has to exceed the client's: its default of an hour
+// beyond that left a job stalled for 90 minutes after every crash.
+const rescueStuckJobsAfter = DefaultJobTimeout + time.Minute
+
+// killedLimit is how many attempts at a job may die with the process before
+// its row is marked failed rather than retried. A job that keeps killing the
+// server, such as one that runs it out of memory, would otherwise do so on
+// every retry, and again at every boot.
+const killedLimit = 2
+
+// rescuedError is the error River's rescuer records for an attempt that was
+// still running when its process died. TestQueue_ImportKilledTwiceIsFailed
+// checks it against River.
+const rescuedError = "Stuck job rescued by JobRescuer"
+
+// killedAttempts counts the attempts at job that died with their process.
+func killedAttempts(job *rivertype.JobRow) int {
+	n := 0
+	for _, e := range job.Errors {
+		if e.Error == rescuedError {
+			n++
+		}
+	}
+	return n
+}
 
 // ImportArgs is the River payload for an import job. It carries only ids; the
 // pipeline loads everything else from the DB.
@@ -97,8 +127,12 @@ type kind[A river.JobArgs] struct {
 	// terminal reports that run already marked the row failed, so River
 	// cancels the job instead of retrying it. Optional.
 	terminal func(context.Context, A) bool
-	fail     func(context.Context, A, string) error
-	resume   func(context.Context) (int, error)
+	// failKilled marks the row failed once killedLimit attempts have died
+	// with the process. Kinds that track their own interrupted work, as
+	// previews do per file, leave it off.
+	failKilled bool
+	fail       func(context.Context, A, string) error
+	resume     func(context.Context) (int, error)
 }
 
 // worker runs one kind's jobs for River.
@@ -108,6 +142,13 @@ type worker[A river.JobArgs] struct {
 }
 
 func (w *worker[A]) Work(ctx context.Context, job *river.Job[A]) error {
+	if n := killedAttempts(job.JobRow); w.kind.failKilled && n >= killedLimit {
+		reason := fmt.Sprintf("the server stopped %d times while running this, so it was not tried again", n)
+		if err := w.kind.fail(context.WithoutCancel(ctx), job.Args, reason); err != nil {
+			return fmt.Errorf("mark killed job failed: %w", err)
+		}
+		return river.JobCancel(errors.New(reason))
+	}
 	err := w.kind.run(ctx, job.Args)
 	if err == nil {
 		return nil
@@ -145,7 +186,7 @@ func register[A river.JobArgs](q *Queue, workers *river.Workers, queues map[stri
 
 func importKind(q *Queue, deps ingest.Deps, workers int, timeout time.Duration) kind[ImportArgs] {
 	return kind[ImportArgs]{
-		queue: QueueImport, workers: workers, timeout: timeout,
+		queue: QueueImport, workers: workers, timeout: timeout, failKilled: true,
 		run: func(ctx context.Context, a ImportArgs) error {
 			return ingest.Run(ctx, deps, ingest.Job{ImportID: a.ImportID, LibraryID: a.LibraryID})
 		},
@@ -183,7 +224,7 @@ func storeLookupKind(q *Queue, r StoreLookupRunner) kind[StoreLookupArgs] {
 	return kind[StoreLookupArgs]{
 		// One lookup at a time, so the store sees one caller however many
 		// lookups are queued.
-		queue: QueueStoreLookup, workers: 1, timeout: storeLookupTimeout,
+		queue: QueueStoreLookup, workers: 1, timeout: storeLookupTimeout, failKilled: true,
 		run: func(ctx context.Context, a StoreLookupArgs) error { return r.Run(ctx, a.LookupID) },
 		fail: func(ctx context.Context, a StoreLookupArgs, reason string) error {
 			return r.Fail(ctx, a.LookupID, reason)
@@ -283,11 +324,12 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 	}
 
 	client, err := river.NewClient(driver, &river.Config{
-		Logger:     cfg.Logger,
-		JobTimeout: DefaultJobTimeout,
-		Schema:     cfg.Schema,
-		Queues:     queues,
-		Workers:    workers,
+		Logger:               cfg.Logger,
+		JobTimeout:           DefaultJobTimeout,
+		RescueStuckJobsAfter: rescueStuckJobsAfter,
+		Schema:               cfg.Schema,
+		Queues:               queues,
+		Workers:              workers,
 	})
 	if err != nil {
 		pool.Close()

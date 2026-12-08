@@ -101,6 +101,8 @@ func markQueued(tx *gorm.DB, versionID, fileID uint) (int, error) {
 			Updates(map[string]any{
 				"preview_status":     status,
 				"preview_updated_at": time.Now().UTC(),
+				// A request starts the file's count of interruptions again.
+				"preview_interruptions": 0,
 			}).Error; err != nil {
 			return queued, err
 		}

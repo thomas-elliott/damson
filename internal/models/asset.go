@@ -93,7 +93,10 @@ type AssetFile struct {
 	// queue rolls this up (MAX per version) for a real finish time, so completed
 	// rollups can be retained and ordered rather than dropped on completion.
 	PreviewUpdatedAt *time.Time
-	CreatedAt        time.Time
+	// PreviewInterruptions counts the times the server stopped while this
+	// file's preview was rendering, since it was last queued by a request.
+	PreviewInterruptions int `gorm:"not null;default:0"`
+	CreatedAt            time.Time
 }
 
 func (AssetFile) TableName() string { return "asset_files" }

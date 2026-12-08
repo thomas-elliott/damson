@@ -28,6 +28,15 @@ import (
 // queue is started and Stop is registered as cleanup.
 func newQueueEnv(t *testing.T) (*Queue, *gorm.DB, storage.Service, string) {
 	t.Helper()
+	q, gdb, store, schema := newUnstartedQueueEnv(t)
+	startQueue(t, q)
+	return q, gdb, store, schema
+}
+
+// newUnstartedQueueEnv is newQueueEnv without starting the queue, so a test
+// can arrange River's tables first.
+func newUnstartedQueueEnv(t *testing.T) (*Queue, *gorm.DB, storage.Service, string) {
+	t.Helper()
 	dsn := testdb.RequireDSN(t)
 	schema := testdb.NewSchemaName(t)
 	gdb := testdb.OpenSchema(t, dsn, schema, true)
@@ -49,6 +58,12 @@ func newQueueEnv(t *testing.T) (*Queue, *gorm.DB, storage.Service, string) {
 	if err != nil {
 		t.Fatalf("new queue: %v", err)
 	}
+	return q, gdb, store, schema
+}
+
+// startQueue starts q and registers Stop as cleanup.
+func startQueue(t *testing.T, q *Queue) {
+	t.Helper()
 	if err := q.Start(context.Background()); err != nil {
 		t.Fatalf("start queue: %v", err)
 	}
@@ -57,7 +72,6 @@ func newQueueEnv(t *testing.T) (*Queue, *gorm.DB, storage.Service, string) {
 		defer cancel()
 		_ = q.Stop(ctx)
 	})
-	return q, gdb, store, schema
 }
 
 // enqueue fails the test on an enqueue error.

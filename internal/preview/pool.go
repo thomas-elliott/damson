@@ -20,15 +20,25 @@ type Job struct {
 	FileID    uint
 }
 
-// ResumeInFlight recovers preview work interrupted by a crash or deploy. Files
-// stuck in 'processing' are reset to 'queued' (the worker died mid-render), then
-// every version with queued files is re-enqueued through enq. ProcessVersion is
+// maxInterruptions is how many times the server may stop while a file's
+// preview renders before the file is marked failed rather than queued again.
+const maxInterruptions = 2
+
+// ResumeInFlight recovers preview work interrupted by a crash or deploy. A file
+// stuck in 'processing' was rendering when the server stopped: it goes back to
+// 'queued', or to 'failed' once that has happened maxInterruptions times, so a
+// file that runs the server out of memory stops being retried. Then every
+// version with queued files is re-enqueued through enq. ProcessVersion is
 // idempotent — content-addressed derivatives mean a re-run is cheap and safe;
 // the River enqueuer additionally dedupes so this is safe to run every boot.
 func ResumeInFlight(ctx context.Context, db *gorm.DB, enq Enqueuer) (int, error) {
-	if err := db.WithContext(ctx).Model(&models.AssetFile{}).
-		Where("preview_status = ?", StatusProcessing).
-		Update("preview_status", StatusQueued).Error; err != nil {
+	// Each SET expression reads the row as it was, before this update.
+	if err := db.WithContext(ctx).Exec(`UPDATE asset_files
+		SET preview_interruptions = preview_interruptions + 1,
+		    preview_status = CASE WHEN preview_interruptions + 1 >= ? THEN ? ELSE ? END,
+		    preview_updated_at = ?
+		WHERE preview_status = ?`,
+		maxInterruptions, StatusFailed, StatusQueued, time.Now().UTC(), StatusProcessing).Error; err != nil {
 		return 0, err
 	}
 
