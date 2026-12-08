@@ -365,7 +365,7 @@ func (c *cancelAfterReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// TestS3_KeyPrefixKeepsEveryObjectUnderIt covers the shared dev bucket: with a
+// TestS3_KeyPrefixKeepsEveryObjectUnderIt covers a bucket several users share: with a
 // KeyPrefix, the stored object, the staging object a large body passes through,
 // and the copy between them all stay under that prefix, so two users of one
 // bucket never see each other's objects.

@@ -189,9 +189,8 @@ them in your environment or in `.env`; see .env.example and CONTRIBUTING.md.
 # Prints exports of DAMSON_S3_* from the standard AWS variables, when they are
 # set. With none set, the server keeps files on local disk under ./data; with
 # only some, this names the missing ones rather than booting half-configured.
-# Path-style addressing, which garage-test needs, is the server's default. The
-# key prefix is the dev database's, so each user's objects stay apart in the
-# one shared bucket.
+# Path-style addressing is the server's default. The key prefix is the dev
+# database's, so users who share a bucket never see each other's objects.
 [private]
 _s3-env:
     #!/usr/bin/env bash

@@ -46,7 +46,7 @@ jobs:
       - run: go vet ./...
       - run: go tool golangci-lint run ./...
       # The whole Go suite runs against Postgres; each test isolates itself in its own schema.
-      # The libpq variables are the ones a dev box sets. CI has no ~/.pgpass, so the password
+      # The libpq variables name that service. CI has no ~/.pgpass, so the password
       # rides PGPASSWORD; it is this job's own throwaway service, not a secret.
       - run: go test -race -count=1 ./...
         env:
@@ -110,7 +110,7 @@ jobs:
     env:
       CI: "true" # playwright.config keys off it
       # A container job reaches its services by name, not on localhost. The e2e server reads
-      # these libpq variables, as on a dev box.
+      # these libpq variables.
       PGHOST: postgres
       PGPORT: "5432"
       PGUSER: damson
