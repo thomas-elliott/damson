@@ -423,7 +423,8 @@ them by number:
 5. Definitive empty states: an empty result says what was searched and what exists.
 6. Structured errors and exit codes: an `error:` block on stdout, exit 2 for usage, no prompts,
    `--yes` on destructive verbs.
-7. Ambient context: `dmsn setup` installs a skill and a session hook.
+7. Ambient context: not provided. `dmsn` installs no skill or hook, so an agent learns it from
+   a bare `dmsn`, `--help` and the `help[]` blocks.
 8. Content first: a bare `dmsn` shows live library state, not help.
 9. Contextual disclosure: a `help[]` block of concrete next commands after every output.
 10. Consistent help: `--help` on every subcommand, one screen.

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -445,106 +443,6 @@ func TestImportRetry(t *testing.T) {
 	if code != axi.ExitUsage {
 		t.Fatalf("a missing verb should exit 2, got %d\n%s", code, out)
 	}
-}
-
-func TestSetup(t *testing.T) {
-	isolate(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	project := t.TempDir()
-	t.Chdir(project)
-
-	out, code := exec(t, "setup")
-	if code != axi.ExitOK {
-		t.Fatalf("exit = %d: %s", code, out)
-	}
-
-	skill := filepath.Join(project, ".claude", "skills", "damson", "SKILL.md")
-	body, err := os.ReadFile(skill)
-	if err != nil {
-		t.Fatalf("skill not written: %v", err)
-	}
-	// The skill has to teach the output contract, not just list commands.
-	for _, want := range []string{"---\nname: damson", "TOON", "exit code", "--fields", "--as asset", "--yes"} {
-		if !strings.Contains(string(body), want) {
-			t.Errorf("skill omits %q", want)
-		}
-	}
-	// And must never carry a credential.
-	if strings.Contains(string(body), "damson_pat_") {
-		t.Error("the skill must not contain a token")
-	}
-
-	// The scan instructions sit beside it and are what "scan my asset library"
-	// matches, and they must hold the approval gate and the paced search.
-	scan, err := os.ReadFile(filepath.Join(project, ".claude", "skills", "damson-scan", "SKILL.md"))
-	if err != nil {
-		t.Fatalf("scan skill not written: %v", err)
-	}
-	for _, want := range []string{
-		"---\nname: damson-scan", "scan their asset library",
-		"Record nothing until the user explicitly approves",
-		"scan known --under", "scan match", "scan record",
-		strings.Join(planColumns, "\t"),
-	} {
-		if !strings.Contains(string(scan), want) {
-			t.Errorf("scan skill omits %q", want)
-		}
-	}
-
-	hook := filepath.Join(project, ".claude", "hooks", "damson-session-start.sh")
-	info, err := os.Stat(hook)
-	if err != nil {
-		t.Fatalf("hook not written: %v", err)
-	}
-	if info.Mode().Perm()&0o100 == 0 {
-		t.Fatalf("hook is not executable: %04o", info.Mode().Perm())
-	}
-	// The skills are about one library, so nothing goes into every session.
-	if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
-		t.Fatal("setup wrote into ~/.claude")
-	}
-
-	t.Run("idempotent", func(t *testing.T) {
-		if _, code := exec(t, "setup"); code != axi.ExitOK {
-			t.Fatal("second run failed")
-		}
-		again, err := os.ReadFile(skill)
-		if err != nil || string(again) != string(body) {
-			t.Fatal("rerunning setup should reproduce the same skill")
-		}
-	})
-
-	t.Run("removes the old purchases skill", func(t *testing.T) {
-		old := filepath.Join(project, ".claude", "skills", "damson-purchases")
-		if err := os.MkdirAll(old, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(old, "SKILL.md"), []byte("dmsn purchases read"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		out, code := exec(t, "setup")
-		if code != axi.ExitOK {
-			t.Fatalf("exit = %d: %s", code, out)
-		}
-		if _, err := os.Stat(old); !os.IsNotExist(err) {
-			t.Fatal("setup left the purchases skill installed")
-		}
-		if !strings.Contains(out, "removed") {
-			t.Errorf("setup should report the removal:\n%s", out)
-		}
-	})
-
-	t.Run("--no-hook", func(t *testing.T) {
-		fresh := t.TempDir()
-		t.Chdir(fresh)
-		if _, code := exec(t, "setup", "--no-hook"); code != axi.ExitOK {
-			t.Fatal("setup failed")
-		}
-		if _, err := os.Stat(filepath.Join(fresh, ".claude", "hooks", "damson-session-start.sh")); !os.IsNotExist(err) {
-			t.Fatal("--no-hook still wrote a hook")
-		}
-	})
 }
 
 // The server normalises tag paths (lowercase, collapsed slashes), so a

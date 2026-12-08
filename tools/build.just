@@ -33,4 +33,4 @@ frontend:
 [no-cd]
 cli:
     CGO_ENABLED=0 go build -o dmsn ./cmd/dmsn
-    @echo "built ./dmsn — run ./dmsn setup to install the Claude Code skill"
+    @echo "built ./dmsn"

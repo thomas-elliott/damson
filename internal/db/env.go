@@ -8,7 +8,7 @@ import (
 )
 
 // PGVariables are the libpq variables that name the Postgres server the test
-// suites and the e2e server run against. Every dev box and CI sets them.
+// suites and the e2e server run against.
 var PGVariables = []string{"PGHOST", "PGPORT", "PGUSER", "PGSSLMODE", "PGDATABASE"}
 
 // DSNFromEnv builds a connection URL from the PG* variables. It leaves the
