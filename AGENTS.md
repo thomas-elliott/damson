@@ -37,8 +37,6 @@ Build the CLI (`dmsn`):
 just build cli
 ```
 
-Run `dmsn setup` from the folder you work on the library from, not the damson root — it writes `./.claude/skills/damson*` into the current folder.
-
 Vitest single-file:
 
 ```
