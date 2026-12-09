@@ -12,10 +12,11 @@ export interface TagIndexCover {
 export interface TagIndexCardProps {
   /** A second-level tag such as `3d/environment`. */
   path: string;
-  count: number;
+  count?: number;
+  label?: string;
   /** Its largest child tags, biggest first. */
   topChildren?: { name: string; count: number }[];
-  /** Up to three covers from inside the tag; the first is the large tile. */
+  /** Up to three covers. */
   covers: TagIndexCover[];
   selected?: boolean;
   onOpen?: () => void;
@@ -42,21 +43,27 @@ function CoverTile({ cover }: { cover?: TagIndexCover }) {
 export function TagIndexCard({
   path,
   count,
+  label,
   topChildren = [],
   covers,
   selected,
   onOpen,
   className,
 }: TagIndexCardProps) {
-  const parent = parentOf(path);
-  const name = leafOf(path);
+  const parent = label ? null : parentOf(path);
+  const name = label ?? leafOf(path);
+  const accessibleName = label ?? path.split("/").join(" / ");
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-pressed={selected}
       // The visible parts run together when read out, so name it in words.
-      aria-label={`${path.split("/").join(" / ")}, ${count} ${count === 1 ? "asset" : "assets"}`}
+      aria-label={
+        count === undefined
+          ? accessibleName
+          : `${accessibleName}, ${count} ${count === 1 ? "asset" : "assets"}`
+      }
       className={cn(
         "flex w-full min-w-0 flex-col gap-2 rounded-md text-left",
         "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
@@ -64,9 +71,9 @@ export function TagIndexCard({
       )}
     >
       <div
+        aria-hidden="true"
         className={cn(
-          "grid aspect-[4/3] w-full grid-cols-[1.2fr_1fr] grid-rows-2 gap-0.5 overflow-hidden rounded-md",
-          "[&>:first-child]:row-span-2",
+          "grid aspect-[2/1] w-full grid-cols-[1.2fr_1fr] grid-rows-2 gap-0.5 overflow-hidden rounded-md [&>:first-child]:row-span-2",
           selected && "ring-2 ring-primary ring-offset-[3px] ring-offset-background",
         )}
       >

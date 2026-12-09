@@ -1,5 +1,4 @@
 import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
-import { Check } from "lucide-react";
 
 import { Badge } from "@/design-system/primitives/Badge";
 import { cn } from "@/design-system/utils";
@@ -34,7 +33,7 @@ export interface AssetCardProps extends Omit<HTMLAttributes<HTMLButtonElement>, 
  * Asset grid tile — a 3:4 cover with the name over the art. An asset with no
  * preview gets a typeset cover, which already prints the name, so its caption
  * carries only the meta line. Needs review and update badges sit at the foot.
- * Selection is a brand ring and a tick.
+ * A brand ring marks the open asset.
  */
 export const AssetCard = forwardRef<HTMLButtonElement, AssetCardProps>(function AssetCard(
   {
@@ -127,14 +126,6 @@ export const AssetCard = forwardRef<HTMLButtonElement, AssetCardProps>(function 
           )}
         </div>
       </div>
-      {selected && (
-        <span
-          aria-hidden
-          className="absolute -right-2 -top-2 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
-        >
-          <Check size={12} strokeWidth={3} />
-        </span>
-      )}
     </button>
   );
 });

@@ -59,6 +59,7 @@ const (
 type assetListFilters struct {
 	Query           string   // full-text / LIKE fallback
 	TagID           *uint    // matches asset via asset_tags OR descendants by path
+	CategoryPaths   []string // category scope, intersected with tag filters
 	TagPaths        []string // alternative to TagID — any of these tags or their descendants
 	LicenceStatus   string   // ok|warn|err|unk
 	LicenceSPDX     string   // exact SPDX id
@@ -140,6 +141,7 @@ func assetOrder(f assetListFilters) clause.OrderBy {
 func parseAssetFilters(c *gin.Context) assetListFilters {
 	f := assetListFilters{
 		Query:         strings.TrimSpace(c.Query("q")),
+		CategoryPaths: parseTagPaths(c.QueryArray("category_path")),
 		TagPaths:      parseTagPaths(c.QueryArray("tag_path")),
 		LicenceStatus: strings.TrimSpace(c.Query("licence_status")),
 		LicenceSPDX:   strings.TrimSpace(c.Query("licence_spdx")),
@@ -198,6 +200,22 @@ func parseTagPaths(raw []string) []string {
 		}
 	}
 	return out
+}
+
+// filterAssetTagPaths matches any path in the group, including descendants.
+func filterAssetTagPaths(q *gorm.DB, libID uint, paths []string) *gorm.DB {
+	if len(paths) == 0 {
+		return q
+	}
+	// Keep the slash boundary and count each asset once across matching paths.
+	match := make([]string, len(paths))
+	vars := []any{libID}
+	for i, path := range paths {
+		match[i] = `tf.path = ? OR tf.path LIKE ? ESCAPE '\'`
+		vars = append(vars, path, escapeLikePattern(path)+"/%")
+	}
+	return q.Where(`EXISTS (SELECT 1 FROM asset_tags atf JOIN tags tf ON tf.id = atf.tag_id
+		WHERE atf.asset_id = a.id AND tf.library_id = ? AND (`+strings.Join(match, " OR ")+`))`, vars...)
 }
 
 // optionalBool reads a true/false query value; anything else reads as unset.
@@ -272,19 +290,10 @@ func (h *Handler) applyAssetFilters(db *gorm.DB, libID uint, f assetListFilters)
 	if f.TagID != nil {
 		q = q.Joins("JOIN asset_tags atf ON atf.asset_id = a.id").
 			Where("atf.tag_id = ?", *f.TagID)
-	} else if len(f.TagPaths) > 0 {
-		// Any of the tags, or anything under one. The prefix carries its
-		// slash, so `a/b` never reaches `a/bc`. EXISTS rather than a join,
-		// so an asset under two of the tags is listed once.
-		match := make([]string, len(f.TagPaths))
-		vars := []any{libID}
-		for i, p := range f.TagPaths {
-			match[i] = `tf.path = ? OR tf.path LIKE ? ESCAPE '\'`
-			vars = append(vars, p, escapeLikePattern(p)+"/%")
-		}
-		q = q.Where(`EXISTS (SELECT 1 FROM asset_tags atf JOIN tags tf ON tf.id = atf.tag_id
-			WHERE atf.asset_id = a.id AND tf.library_id = ? AND (`+strings.Join(match, " OR ")+`))`, vars...)
+	} else {
+		q = filterAssetTagPaths(q, libID, f.TagPaths)
 	}
+	q = filterAssetTagPaths(q, libID, f.CategoryPaths)
 	if f.ProjectID != nil {
 		q = q.Joins("JOIN project_asset_pins pf ON pf.asset_id = a.id").
 			Where("pf.project_id = ?", *f.ProjectID)

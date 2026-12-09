@@ -48,8 +48,10 @@ and now live in `primitives/` and `compositions/` like everything else. They kee
   out yellow and orange so a cover never reads as the brand or as needs review. The Review and
   Update badges sit at the foot on a row of their own, clear of the cover's publisher line and
   of the meta line. The card shows the name it is given; the grid passes it through
-  `tidyAssetName`, which reads underscores as spaces, for display only.
-- **`TagPicker` sits in the library's Tags popover; `TagIndexCard` makes up the tag index.** The
+  `tidyAssetName`, which reads underscores as spaces, for display only. The brand ring marks the
+  asset open in the detail panel. The grid uses separate checkboxes for bulk selection.
+  The Library grid reflows once to make space for the detail panel and expands after it closes.
+- **`TagPicker` sits in the library's Tags popover; `TagIndexCard` displays category previews in Library Browse.** The
   picker takes tag paths with counts and fills in any level that exists only as part of a deeper
   path; the first level is too broad to filter by, so it can be opened but not ticked. A page
   wraps the picker in a `Popover`. It is a container query: below 600px of its own width it

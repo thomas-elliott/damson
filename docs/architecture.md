@@ -401,6 +401,13 @@ carries `library_id`, and a server-level event carries `NULL`. Diffs use `audit.
   `hooks/useDataQueries.ts` and mutations in `hooks/useMutations.ts`. Filter, search and paging
   state is kept in the URL (`lib/libraryFilters.ts`: `page` and `page_size` beside the filters;
   each ticked tag is a repeated `tag`, sent to the API as a repeated `tag_path`).
+  Library opens in Browse, with an asset count for each curated category and a mosaic
+  for each populated subcategory. A category with assets and no populated subcategories
+  gets a mosaic of its own. The toolbar’s View menu holds Browse, Everything and sort order.
+  The asset grid shows its total beside pagination. The `category` parameter identifies a curated category or
+  subcategory. Its tag paths go to the API as repeated `category_path` values, which
+  match any of those paths or their descendants and intersect with the user's tag filters.
+  `view=everything` opens the asset grid. Old `/tags` links redirect to Library.
   Anything that changes the filters, search or sort writes through `withPage(search, 1)` so the
   view starts again from page 1; a page past the end is moved to the last page once the total is
   known.

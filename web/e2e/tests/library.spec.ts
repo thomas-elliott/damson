@@ -31,6 +31,11 @@ test.describe("Library page", () => {
 
     await installSession(page, session);
     await page.goto("/library");
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Everything", exact: true }).click();
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Name", exact: true }).click();
+    await expect(page).toHaveURL(/sort=name_asc/);
 
     // Asset name comes from the upload filename minus extension; see
     // assetNameFromFilename in internal/handlers/api/assets.go. Match by
@@ -39,11 +44,44 @@ test.describe("Library page", () => {
     const card = page.getByRole("button", { name: /\btiny\b/i });
     await expect(card).toBeVisible();
 
+    const checkbox = page.getByRole("checkbox", { name: /select tiny/i });
+    await card.hover();
+    await checkbox.check();
+    await expect(card).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("status").getByText("1", { exact: true })).toBeVisible();
+    await checkbox.uncheck();
+
+    const fullWidth = await card.evaluate((el) => el.parentElement!.parentElement!.clientWidth);
     await card.click();
+    await expect(card).toHaveAttribute("aria-pressed", "true");
+    await expect(checkbox).not.toBeChecked();
 
     // Detail panel mounts at /library/:assetId. Don't assert a specific id
     // (it's a fresh autoincrement); a numeric trailing segment is enough.
-    await expect(page).toHaveURL(/\/library\/\d+$/);
+    await expect(page).toHaveURL(/\/library\/\d+\?view=everything&sort=name_asc$/);
+    const close = page.getByRole("button", { name: "Close details" });
+    await expect(close).toBeInViewport();
+    const sidebar = page.getByRole("complementary", { name: "tiny", exact: true });
+    await expect(sidebar).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const sidebarBounds = await sidebar.boundingBox();
+        const rowRight = await card.evaluate(
+          (el) => el.parentElement!.parentElement!.getBoundingClientRect().right,
+        );
+        return sidebarBounds !== null && rowRight <= sidebarBounds.x;
+      })
+      .toBe(true);
+
+    expect(await card.evaluate((el) => el.parentElement!.parentElement!.clientWidth)).toBeLessThan(
+      fullWidth,
+    );
+
+    await close.click();
+    await expect(close).toBeHidden();
+    await expect
+      .poll(() => card.evaluate((el) => el.parentElement!.parentElement!.clientWidth))
+      .toBe(fullWidth);
   });
 
   test("pages through the library and keeps the page in the URL", async ({
@@ -71,7 +109,9 @@ test.describe("Library page", () => {
     const first = page.getByRole("button", { name: /\bpack 01\b/i });
     const last = page.getByRole("button", { name: /\bpack 26\b/i });
 
-    await expect(page.getByText("26 assets")).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Library pages" }).getByText("26 assets"),
+    ).toBeVisible();
     await expect(pager).toContainText("Page 1 of 2");
     await expect(pager.getByRole("button", { name: "Previous page" })).toBeDisabled();
     await expect(first).toBeVisible();
@@ -87,7 +127,9 @@ test.describe("Library page", () => {
     );
     await expect(pager.getByRole("button", { name: "Next page" })).toBeDisabled();
     // The count is the library's, not the page's.
-    await expect(page.getByText("26 assets")).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Library pages" }).getByText("26 assets"),
+    ).toBeVisible();
 
     // Reload and history restore the same page.
     await page.reload();

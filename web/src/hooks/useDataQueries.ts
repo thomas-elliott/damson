@@ -104,6 +104,7 @@ export interface AssetFilters {
   tag_id?: number;
   /** Any of these tags, or anything under one. */
   tag_path?: string[];
+  category_path?: string[];
   licence_status?: LicenceStatus;
   licence_spdx?: string;
   project_id?: number;

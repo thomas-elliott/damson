@@ -1,32 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
-import { SearchX, UploadCloud } from "lucide-react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { SearchX } from "lucide-react";
 
 import { ActiveFilterChips } from "@/components/ActiveFilterChips";
-import { AddByLocationButton } from "@/components/AddByLocationDialog";
+import { AddAssetButton } from "@/components/AddByLocationDialog";
 import { AssetGrid } from "@/components/AssetGrid";
 import { BulkAssetBar } from "@/components/BulkAssetBar";
 import { AssetDetailPanel } from "@/components/detail/AssetDetailPanel";
-import { DropZone, useDropZoneOpen } from "@/components/DropZone";
+import { DropZone } from "@/components/DropZone";
 import { LibraryFiltersButton } from "@/components/LibraryFilters";
 import { LibraryTagsButton } from "@/components/LibraryTagsButton";
 import { Shell } from "@/components/Shell";
 import { UrlPager } from "@/components/UrlPager";
 import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbSeparator,
   Button,
   EmptyState,
   ErrorState,
   LoadingState,
   SearchInput,
   Toolbar,
-  ToolbarSpacer,
 } from "@/design-system";
 import { Library as LibraryIcon } from "lucide-react";
-import { AssetSortMenu, DEFAULT_ASSET_SORT } from "@/components/AssetSortMenu";
+import { LibraryViewMenu, DEFAULT_ASSET_SORT } from "@/components/LibraryViewMenu";
 import {
   useAssets,
   useLibrarySettings,
   useMe,
+  useTagIndex,
   type AssetFilters,
   type AssetRow,
 } from "@/hooks/useDataQueries";
@@ -39,6 +42,17 @@ import {
   withoutFilters,
   withoutPaging,
 } from "@/lib/libraryFilters";
+
+import {
+  categoryChildren,
+  categoryLabel,
+  categoryPaths,
+  categoryUrl,
+  LIBRARY_CATEGORIES,
+} from "@/lib/libraryCategories";
+import { LibraryBrowse } from "@/components/LibraryBrowse";
+
+const EVERYTHING_URL = "/library?view=everything";
 
 export function LibraryPage() {
   const { data: me } = useMe();
@@ -55,9 +69,23 @@ export function LibraryPage() {
   // Filtered at all, search included: an empty result is then "no match",
   // not an empty library.
   const narrowed = activeFilterCount(filters) > 0 || tagPaths.length > 0 || !!filters.q;
+  const [categoryId, child] = (search.get("category") ?? "").split("/");
+  const category = LIBRARY_CATEGORIES.find((item) => item.id === categoryId);
+  const browse =
+    assetId == null &&
+    !narrowed &&
+    search.get("view") !== "everything" &&
+    !filters.sort &&
+    !search.has("page") &&
+    !search.has("page_size") &&
+    !child;
+  const index = useTagIndex(hasLibrary && (browse || !!category));
+  const showCategories = browse && (!category || categoryChildren(index.data, category).length > 0);
+  const waitingForCategory = !!category && index.loading;
+  const assetFilters = category
+    ? { ...filters, category_path: categoryPaths(index.data, category, child) }
+    : filters;
   const [tagsOpen, setTagsOpen] = useState(false);
-  // The detail panel floats over the grid; the grid pads itself out from under
-  // it so its cards reflow beside the panel.
   const [panelWidth, setPanelWidth] = useState(0);
 
   const { page, pageSize } = useMemo(() => parsePaging(search), [search]);
@@ -69,7 +97,14 @@ export function LibraryPage() {
     error,
     failed,
     reload,
-  } = useAssets(filters, hasLibrary, { limit: pageSize, offset: (page - 1) * pageSize });
+  } = useAssets(
+    assetFilters,
+    hasLibrary && !showCategories && !waitingForCategory && !(category && index.failed),
+    {
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    },
+  );
 
   // The last settled total for this search and filter, so a failed page
   // change still shows the pager.
@@ -135,14 +170,14 @@ export function LibraryPage() {
   // current state through refs inside the handlers — re-creating the array
   // every time `assets` refetches caused useKeyboardShortcuts to rebind on
   // every paint.
-  const stateRef = useRef({ assets, assetId, onOpenAsset, onCloseDetail });
+  const stateRef = useRef({ assets, assetId, onOpenAsset, onCloseDetail, showCategories });
   // The grid reports how many cards a row shows; Arrow Up/Down move by it.
   const columnsRef = useRef(1);
   const onColumnsChange = useCallback((columns: number) => {
     columnsRef.current = columns;
   }, []);
   useEffect(() => {
-    stateRef.current = { assets, assetId, onOpenAsset, onCloseDetail };
+    stateRef.current = { assets, assetId, onOpenAsset, onCloseDetail, showCategories };
   });
 
   // The grid's shortcuts stand down for a key that went to a popover or dialog
@@ -153,9 +188,9 @@ export function LibraryPage() {
     searchInputRef.current?.focus();
   };
   const moveSelection = (e: KeyboardEvent, delta: () => number) => {
-    if (inOverlay(e)) return;
-    e.preventDefault();
     const s = stateRef.current;
+    if (inOverlay(e) || s.showCategories) return;
+    e.preventDefault();
     moveByOffset(s.assets, s.assetId, delta(), s.onOpenAsset);
   };
   useKeyboardShortcuts(
@@ -188,7 +223,12 @@ export function LibraryPage() {
           key: "Enter",
           handler: (e) => {
             const s = stateRef.current;
-            if (inOverlay(e)) return;
+            if (
+              inOverlay(e) ||
+              s.showCategories ||
+              (e.target as Element | null)?.closest?.("a, button")
+            )
+              return;
             if (s.assetId == null && s.assets[0]) s.onOpenAsset(s.assets[0].id);
           },
         },
@@ -206,19 +246,23 @@ export function LibraryPage() {
       main={
         lib ? (
           <DropZone>
+            <h1 className="sr-only">Library</h1>
             <Toolbar>
-              <h1 className="min-w-0 truncate text-ui font-medium text-foreground">{lib.name}</h1>
-              {/* Until the first page settles the hook's total is 0, which is
-                  wrong rather than absent; show the pager's total otherwise, so
-                  a failed page change keeps the last count. */}
-              <span className="shrink-0 text-label tabular-nums text-subtle-foreground">
-                {loading ? "…" : pagerTotal} assets
-              </span>
+              <LibraryViewMenu
+                browsing={showCategories || !!category}
+                onViewChange={(view) => navigate(view === "browse" ? "/library" : EVERYTHING_URL)}
+                sort={filters.sort}
+                onSortChange={(sort) => {
+                  const next = withPage(search, 1);
+                  if (showCategories) next.set("view", "everything");
+                  if (sort === DEFAULT_ASSET_SORT) next.delete("sort");
+                  else next.set("sort", sort);
+                  setSearch(next, { replace: true });
+                }}
+              />
               <LibraryTagsButton selected={tagPaths} open={tagsOpen} onOpenChange={setTagsOpen} />
               <LibraryFiltersButton filters={filters} />
-              {/* On a narrow screen the search takes a row of its own, under the
-                  buttons, rather than pushing them onto rows of their own. */}
-              <div className="min-w-[220px] max-w-[360px] flex-1 max-sm:order-last max-sm:max-w-none max-sm:basis-full">
+              <div className="min-w-24 max-w-[360px] flex-1">
                 <SearchInput
                   ref={searchInputRef}
                   value={search.get("q") ?? ""}
@@ -227,80 +271,111 @@ export function LibraryPage() {
                   aria-label="Search assets"
                 />
               </div>
-              <AssetSortMenu
-                value={filters.sort}
-                onChange={(sort) => {
-                  const next = withPage(search, 1);
-                  if (sort === DEFAULT_ASSET_SORT) next.delete("sort");
-                  else next.set("sort", sort);
-                  setSearch(next, { replace: true });
-                }}
-              />
-              <ToolbarSpacer />
-              <AddByLocationButton onOpenAsset={onOpenAsset} />
-              <UploadButton />
+              <div className="ml-auto">
+                <AddAssetButton onOpenAsset={onOpenAsset} />
+              </div>
             </Toolbar>
-            <ActiveFilterChips filters={filters} />
-            {/* The selection bar and the detail panel float over the grid's
-                area, not the whole column, so the bar clears the pager and the
-                panel leaves the toolbar's actions uncovered. */}
-            <div className="relative flex min-h-0 flex-1 flex-col">
-              {/* Assets wait for the settings so the grid first draws them at the
+            {category && (
+              <Breadcrumb className="border-b border-border px-3.5 py-2">
+                <BreadcrumbItem>
+                  <Link to="/library" className="hover:underline">
+                    Library
+                  </Link>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem current={!child}>
+                  {child ? (
+                    <Link to={categoryUrl(category)} className="hover:underline">
+                      {category.label}
+                    </Link>
+                  ) : (
+                    category.label
+                  )}
+                </BreadcrumbItem>
+                {child && (
+                  <>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem current>{categoryLabel(child)}</BreadcrumbItem>
+                  </>
+                )}
+              </Breadcrumb>
+            )}
+            {(showCategories || category) && index.failed ? (
+              <ErrorState title="Couldn't load categories" onRetry={index.reload} />
+            ) : showCategories ? (
+              index.loading ? (
+                <LoadingState />
+              ) : (
+                <LibraryBrowse entries={index.data} category={category} />
+              )
+            ) : (
+              <>
+                <ActiveFilterChips filters={filters} />
+                {/* Keep the overlays between the toolbar and the pager. Clip the
+                panel's entrance at the grid edge to prevent sideways scrolling. */}
+                <div className="relative flex min-h-0 flex-1 flex-col overflow-x-clip">
+                  {/* Assets wait for the settings so the grid first draws them at the
                 library's density; if the settings fail it draws at medium. The
                 error and the empty library need no density, so they do not wait. */}
-              {loading || (settingsLoading && !failed && assets.length > 0) ? (
-                <LoadingState />
-              ) : failed ? (
-                <ErrorState className="flex-1" title="Couldn't load assets" onRetry={reload} />
-              ) : assets.length === 0 && narrowed ? (
-                <EmptyState
-                  className="flex-1"
-                  icon={<SearchX size={28} />}
-                  title="No assets match"
-                  description="Nothing in this library matches the search, tags and filters together. Loosen one, or clear them."
-                  action={
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        const next = withoutFilters(search);
-                        next.delete("q");
-                        setSearch(next, { replace: true });
-                      }}
-                    >
-                      Clear search and filters
-                    </Button>
-                  }
-                />
-              ) : (
-                <AssetGrid
-                  // A new page starts scrolled to the top.
-                  key={`${page}/${pageSize}`}
-                  reservedRight={panelWidth}
-                  assets={assets}
-                  onOpen={onOpenAsset}
-                  selectedId={assetId}
-                  selectedIds={selectedIds}
-                  onToggleSelect={toggleSelect}
-                  onColumnsChange={onColumnsChange}
-                  density={settings?.grid_density_default}
-                />
-              )}
-              {selectedList.length > 0 && (
-                <BulkAssetBar assetIds={selectedList} onClear={clearSelection} />
-              )}
-              <AssetDetailPanel
-                assetId={assetId}
-                onClose={onCloseDetail}
-                onOpenPackage={onOpenPackage}
-                onReservedWidthChange={setPanelWidth}
-              />
-            </div>
-            {!loading && (
-              <UrlPager
-                aria-label="Library pages"
-                total={pagerTotal}
-                query={{ loading, placeholder, error }}
-              />
+                  {loading || (settingsLoading && !failed && assets.length > 0) ? (
+                    <LoadingState />
+                  ) : failed ? (
+                    <ErrorState className="flex-1" title="Couldn't load assets" onRetry={reload} />
+                  ) : assets.length === 0 && (narrowed || category) ? (
+                    <EmptyState
+                      className="flex-1"
+                      icon={<SearchX size={28} />}
+                      title="No assets match"
+                      description="Nothing in this library matches the search, tags and filters together. Loosen one, or clear them."
+                      action={
+                        narrowed && (
+                          <Button
+                            variant="secondary"
+                            onClick={() => {
+                              const next = withoutFilters(search);
+                              next.delete("q");
+                              setSearch(next, { replace: true });
+                            }}
+                          >
+                            Clear search and filters
+                          </Button>
+                        )
+                      }
+                    />
+                  ) : (
+                    <AssetGrid
+                      // A new page starts scrolled to the top.
+                      key={`${page}/${pageSize}`}
+                      assets={assets}
+                      reservedRight={panelWidth}
+                      onOpen={onOpenAsset}
+                      selectedId={assetId}
+                      selectedIds={selectedIds}
+                      onToggleSelect={toggleSelect}
+                      onColumnsChange={onColumnsChange}
+                      density={settings?.grid_density_default}
+                    />
+                  )}
+                  {selectedList.length > 0 && (
+                    <BulkAssetBar assetIds={selectedList} onClear={clearSelection} />
+                  )}
+                  <AssetDetailPanel
+                    assetId={assetId}
+                    onClose={onCloseDetail}
+                    onOpenPackage={onOpenPackage}
+                    besideGrid
+                    onReservedWidthChange={setPanelWidth}
+                  />
+                </div>
+                {!loading && (
+                  <UrlPager
+                    aria-label="Library pages"
+                    showAssetTotal
+                    total={pagerTotal}
+                    query={{ loading, placeholder, error }}
+                  />
+                )}
+              </>
             )}
           </DropZone>
         ) : (
@@ -344,18 +419,4 @@ function moveByOffset(
   if (next >= assets.length) next = assets.length - 1;
   const target = assets[next];
   if (target) open(target.id);
-}
-
-function UploadButton() {
-  const dz = useDropZoneOpen();
-  return (
-    <Button
-      variant="primary"
-      leadingIcon={<UploadCloud size={12} />}
-      onClick={() => dz?.open()}
-      disabled={!dz}
-    >
-      <span className="max-sm:sr-only">Upload</span>
-    </Button>
-  );
 }

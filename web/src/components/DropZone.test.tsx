@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { DropZone, useDropZoneOpen } from "./DropZone";
+import { DropZone, useLibraryUpload } from "./DropZone";
 
 const startUpload = vi.fn();
 let capturedOnDrop: ((files: File[]) => void) | undefined;
@@ -22,20 +22,20 @@ vi.mock("@/components/notifications/NotificationProvider", () => ({
   useNotifications: () => ({ startUpload }),
 }));
 
-function OpenProbe() {
-  const dz = useDropZoneOpen();
-  return <span>{dz ? "has-open" : "no-open"}</span>;
+function UploadProbe() {
+  const dz = useLibraryUpload();
+  return <span>{dz ? "has-upload" : "no-upload"}</span>;
 }
 
 describe("DropZone", () => {
-  it("hands dropped files to startUpload and exposes the picker via context", () => {
+  it("hands dropped files to startUpload and exposes the upload handler via context", () => {
     render(
       <DropZone>
-        <OpenProbe />
+        <UploadProbe />
       </DropZone>,
     );
 
-    expect(screen.getByText("has-open")).toBeInTheDocument();
+    expect(screen.getByText("has-upload")).toBeInTheDocument();
 
     const files = [new File(["a"], "a.zip")];
     capturedOnDrop?.(files);

@@ -60,8 +60,9 @@ function DialogContent({
   className,
   children,
   onCloseAutoFocus,
+  closeClassName,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
+}: ComponentProps<typeof DialogPrimitive.Content> & { closeClassName?: string }) {
   const returnFocus = useContext(ReturnFocusContext);
   const restoreFocus = (event: Event) => {
     onCloseAutoFocus?.(event);
@@ -93,7 +94,7 @@ function DialogContent({
           <Button
             variant="ghost"
             size="sm"
-            className="absolute top-3 right-3 h-6 w-6 p-0"
+            className={cn("absolute top-3 right-3 h-6 w-6 p-0", closeClassName)}
             aria-label="Close"
           >
             <X aria-hidden />

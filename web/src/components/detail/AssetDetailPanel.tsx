@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Maximize2 } from "lucide-react";
 
 import { isNotFound } from "@/api";
@@ -32,6 +32,7 @@ export function AssetDetailPanel({
   onClose,
   onOpenPackage,
   onReservedWidthChange,
+  besideGrid = false,
 }: {
   assetId: number | null;
   onClose: () => void;
@@ -43,10 +44,19 @@ export function AssetDetailPanel({
    * out of the way instead of being overlapped.
    */
   onReservedWidthChange?: (width: number) => void;
+  /** Preserve room for the Library grid and slide closed before releasing it. */
+  besideGrid?: boolean;
 }) {
-  const { data: asset, loading, error, failed, reload } = useAssetDetail(assetId);
+  const [lastAssetId, setLastAssetId] = useState(assetId);
+  if (besideGrid && assetId !== null && !Object.is(assetId, lastAssetId)) {
+    setLastAssetId(assetId);
+  }
+  const detailId = assetId ?? (besideGrid ? lastAssetId : null);
+  const { data: asset, loading, error, failed, reload } = useAssetDetail(detailId);
   const [width, setWidth] = useState<number>(readStoredWidth);
-  const [autoFullscreen, setAutoFullscreen] = useState(false);
+  const [autoFullscreen, setAutoFullscreen] = useState(
+    () => window.matchMedia(MOBILE_QUERY).matches,
+  );
   const [maxWidth, setMaxWidth] = useState<number>(1024);
   const asideRef = useRef<HTMLElement | null>(null);
 
@@ -66,17 +76,21 @@ export function AssetDetailPanel({
 
   // Track the panel's positioned ancestor so the user can't drag past
   // the available main-area width.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const aside = asideRef.current;
     if (!aside) return;
     const parent = aside.offsetParent as HTMLElement | null;
     if (!parent) return;
-    const update = () => setMaxWidth(parent.clientWidth);
+    const update = () => {
+      setMaxWidth(
+        besideGrid ? Math.max(MIN_WIDTH, parent.clientWidth - MIN_WIDTH) : parent.clientWidth,
+      );
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(parent);
     return () => observer.disconnect();
-  }, [assetId]);
+  }, [besideGrid, detailId]);
 
   // Below the mobile breakpoint the panel takes the screen; above it, the full
   // view of an asset is its package page rather than a wider panel.
@@ -85,13 +99,30 @@ export function AssetDetailPanel({
   // widened) while preserving the user's chosen width in state, so it springs
   // back when room reappears.
   const effectiveWidth = Math.min(Math.max(MIN_WIDTH, width), maxWidth);
-  const reservedWidth = assetId == null || isFullscreen ? 0 : effectiveWidth;
+  const reservedWidth = detailId == null || isFullscreen ? 0 : effectiveWidth;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onReservedWidthChange?.(reservedWidth);
   }, [reservedWidth, onReservedWidthChange]);
 
-  if (assetId == null) return null;
+  useLayoutEffect(() => {
+    if (!besideGrid || assetId !== null || lastAssetId === null) return;
+    const transitions = asideRef.current?.getAnimations() ?? [];
+    if (transitions.length === 0) {
+      // Reduced motion can close without a transition.
+      setLastAssetId(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(transitions.map((transition) => transition.finished)).then(() => {
+      if (!cancelled) setLastAssetId(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetId, besideGrid, lastAssetId]);
+
+  if (detailId == null) return null;
 
   return (
     <DetailPanel
@@ -99,6 +130,7 @@ export function AssetDetailPanel({
       onClose={onClose}
       title={asset?.name ?? (loading ? "Loading…" : "Asset")}
       variant="overlay"
+      open={besideGrid ? assetId !== null : undefined}
       resizable
       width={effectiveWidth}
       onWidthChange={setWidth}

@@ -19,11 +19,13 @@ import { DEFAULT_PAGE_SIZE, PAGE_SIZES, parsePaging, withPage } from "@/lib/libr
  */
 export function UrlPager({
   total,
+  showAssetTotal = false,
   query,
   className,
   "aria-label": ariaLabel,
 }: {
   total: number;
+  showAssetTotal?: boolean;
   query: { loading: boolean; placeholder: boolean; error: unknown };
   className?: string;
   "aria-label": string;
@@ -38,7 +40,18 @@ export function UrlPager({
     setSearch(withPage(search, pageCount), { replace: true });
   }, [settled, page, pageCount, search, setSearch]);
 
-  if (total === 0) return null;
+  const assetTotal = showAssetTotal && (
+    <span className="mr-auto text-label tabular-nums text-subtle-foreground">
+      {total} {total === 1 ? "asset" : "assets"}
+    </span>
+  );
+  if (total === 0) {
+    return showAssetTotal && settled ? (
+      <div className="shrink-0 border-t border-border bg-background px-3.5 py-1.5">
+        {assetTotal}
+      </div>
+    ) : null;
+  }
 
   const onPageSizeChange = (size: number) => {
     const next = withPage(search, 1);
@@ -50,6 +63,7 @@ export function UrlPager({
   return (
     <Pager
       aria-label={ariaLabel}
+      leading={assetTotal}
       className={cn(
         "shrink-0 flex-wrap justify-end gap-y-1 border-t border-border bg-background px-3.5 py-1.5",
         className,

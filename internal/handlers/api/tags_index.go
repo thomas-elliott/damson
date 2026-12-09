@@ -12,7 +12,7 @@ import (
 // the first level is too broad to browse by. A top-level tag with nothing
 // under it gets a card of its own, so a library's own tags still show.
 const (
-	tagIndexCovers   = 3
+	tagIndexCovers   = 6
 	tagIndexChildren = 3
 )
 

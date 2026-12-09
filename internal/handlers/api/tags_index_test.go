@@ -18,6 +18,8 @@ func TestGetTagIndex_CardsCountsChildrenAndCovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedTaggedAsset(t, db, lib.ID, "robot", "3d/characters/robot")
+	seedTaggedAsset(t, db, lib.ID, "ranger", "3d/characters")
+	seedTaggedAsset(t, db, lib.ID, "mage", "3d/characters")
 	seedTaggedAsset(t, db, lib.ID, "tree", "3d/vegetation", "3d")
 	seedTaggedAsset(t, db, lib.ID, "fave", "favourites")
 
@@ -42,15 +44,15 @@ func TestGetTagIndex_CardsCountsChildrenAndCovers(t *testing.T) {
 	}
 
 	chars := body.Tags[0]
-	if chars.Count != 4 {
-		t.Errorf("3d/characters count = %d, want 4 (the orc once)", chars.Count)
+	if chars.Count != 6 {
+		t.Errorf("3d/characters count = %d, want 6 (the orc once)", chars.Count)
 	}
 	wantChildren := []tagIndexChild{{"creature", 2}, {"humanoid", 2}, {"robot", 1}}
 	if !slices.Equal(chars.TopChildren, wantChildren) {
 		t.Errorf("children = %+v, want %+v", chars.TopChildren, wantChildren)
 	}
-	if len(chars.Covers) != tagIndexCovers {
-		t.Fatalf("covers = %+v, want %d", chars.Covers, tagIndexCovers)
+	if len(chars.Covers) != 6 {
+		t.Fatalf("covers = %+v, want six previews", chars.Covers)
 	}
 	if chars.Covers[0].Name != "slime" || chars.Covers[0].ThumbnailObjectKey != "thumb-key" {
 		t.Errorf("first cover = %+v, want the asset with a thumbnail", chars.Covers[0])

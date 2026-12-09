@@ -115,7 +115,7 @@ export function activeFilterCount(filters: AssetFilters): number {
 
 // The URL params that filter the library, tags included; the search, the
 // sort and the paging are not filters.
-const NOT_FILTERS = new Set(["q", "sort", "page", "page_size"]);
+const NOT_FILTERS = new Set(["q", "sort", "page", "page_size", "view", "category"]);
 
 // Returns a copy of `search` with every filter and tag dropped, back on the
 // first page. The search term, sort and page size stay.

@@ -42,11 +42,13 @@ test.describe("Asset edits persist across reload", () => {
 
     await installSession(page, session);
     await page.goto("/library");
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Everything", exact: true }).click();
 
     // Open the detail panel via the asset card. URL becomes /library/:id;
     // panel mounts and useAssetDetail fetches.
     await page.getByRole("button", { name: /\bpersist asset\b/i }).click();
-    await expect(page).toHaveURL(/\/library\/\d+$/);
+    await expect(page).toHaveURL(/\/library\/\d+\?view=everything$/);
 
     // Add a tag. The tag input commits on Enter (see AssetDetailPanel).
     const tagInput = page.getByLabel("New tag path");
@@ -61,7 +63,7 @@ test.describe("Asset edits persist across reload", () => {
 
     // Licence editing lives on the package page, one click from the panel.
     await page.getByRole("button", { name: "Open package page" }).click();
-    await expect(page).toHaveURL(/\/library\/\d+\/package$/);
+    await expect(page).toHaveURL(/\/library\/\d+\/package\?view=everything$/);
 
     // Save the licence — paste, detect, save-detected. The detect call is
     // a server round-trip but the save is what we care about; await both

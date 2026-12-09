@@ -77,7 +77,6 @@ export function BulkAssetBar({ assetIds, onClear }: { assetIds: number[]; onClea
     <>
       <SelectionBar
         count={count}
-        onDismiss={onClear}
         actions={
           <>
             <Button size="sm" variant="ghost" onClick={() => run({ action: "review" }, "Reviewed")}>

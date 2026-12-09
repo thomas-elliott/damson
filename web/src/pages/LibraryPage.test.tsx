@@ -29,6 +29,7 @@ const settings = vi.hoisted(() => ({
 vi.mock("@/hooks/useDataQueries", () => ({
   useMe: () => ({ data: { id: 1, current_library: { id: 1, name: "Main" } } }),
   useLibrarySettings: () => ({ data: settings.data, loading: settings.loading }),
+  useTagIndex: () => ({ data: [], loading: false, failed: false }),
   useAssets: (_filters: unknown, _enabled: boolean, page?: { limit: number; offset: number }) => {
     library.pages.push(page);
     if (library.failed) {
@@ -70,7 +71,6 @@ vi.mock("@/components/Shell", () => ({
 }));
 vi.mock("@/components/DropZone", () => ({
   DropZone: ({ children }: { children: ReactNode }) => <>{children}</>,
-  useDropZoneOpen: () => () => {},
 }));
 vi.mock("@/components/detail/AssetDetailPanel", () => ({
   AssetDetailPanel: ({ assetId }: { assetId: number | null }) =>
@@ -84,12 +84,12 @@ vi.mock("@/components/LibraryTagsButton", () => ({
     <output aria-label="tags">{`${open ? "open" : "closed"}: ${selected.join(",")}`}</output>
   ),
 }));
-vi.mock("@/components/AddByLocationDialog", () => ({ AddByLocationButton: () => null }));
+vi.mock("@/components/AddByLocationDialog", () => ({ AddAssetButton: () => null }));
 vi.mock("@/components/BulkAssetBar", () => ({
   BulkAssetBar: () => <div role="status">bulk bar</div>,
 }));
-vi.mock("@/components/AssetSortMenu", () => ({
-  AssetSortMenu: () => null,
+vi.mock("@/components/LibraryViewMenu", () => ({
+  LibraryViewMenu: () => null,
   DEFAULT_ASSET_SORT: "newest",
 }));
 
@@ -160,7 +160,7 @@ describe("LibraryPage arrow keys", () => {
 describe("LibraryPage paging", () => {
   it("asks for the first page at the default size", () => {
     library.total = 120;
-    mount("/library");
+    mount("/library?view=everything");
     expect(lastPage()).toEqual({ limit: 50, offset: 0 });
     expect(screen.getByRole("navigation", { name: "Library pages" })).toHaveTextContent(
       "Page 1 of 3",
@@ -168,7 +168,9 @@ describe("LibraryPage paging", () => {
     expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
     // The count is the library's, not the page's.
-    expect(screen.getByText("120 assets")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Library pages" })).toHaveTextContent(
+      "120 assets",
+    );
   });
 
   it("writes the page to the URL and fetches it", async () => {
@@ -216,41 +218,43 @@ describe("LibraryPage paging", () => {
 
   it("hides the pager for an empty library", () => {
     library.total = 0;
-    mount("/library");
+    mount("/library?view=everything");
     expect(screen.queryByRole("navigation", { name: "Library pages" })).toBeNull();
   });
 });
 
-// The count is the first number on the screen, so it never shows a total the
-// library doesn't have.
 describe("LibraryPage heading", () => {
-  it("names the page after the library, with no way to switch library", () => {
-    mount("/library");
-    expect(screen.getByRole("heading", { level: 1, name: "Main" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /switch library/i })).toBeNull();
+  it("names the page Library without showing the library name in the toolbar", () => {
+    mount("/library?view=everything");
+    expect(screen.getByRole("heading", { level: 1, name: "Library" })).toBeInTheDocument();
+    expect(screen.getByRole("toolbar")).not.toHaveTextContent("Main");
   });
 });
 
 describe("LibraryPage asset count", () => {
-  it("shows an ellipsis, not 0, while the first page loads", () => {
+  it("omits the asset total while the first page loads", () => {
     library.loading = true;
-    mount("/library");
-    expect(screen.getByText("… assets")).toBeInTheDocument();
+    mount("/library?view=everything");
+    expect(screen.queryByRole("navigation", { name: "Library pages" })).toBeNull();
     expect(screen.queryByText("0 assets")).toBeNull();
   });
 
   it("shows the total once the page settles", () => {
     library.total = 120;
-    mount("/library");
-    expect(screen.getByText("120 assets")).toBeInTheDocument();
+    mount("/library?view=everything");
+    expect(screen.getByRole("navigation", { name: "Library pages" })).toHaveTextContent(
+      "120 assets",
+    );
   });
 
   it("keeps the last total when a page change fails", async () => {
     library.total = 120;
-    mount("/library");
+    mount("/library?view=everything");
     library.failed = true;
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
-    expect(screen.getByText("120 assets")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Library pages" })).toHaveTextContent(
+      "120 assets",
+    );
   });
 });
 
@@ -259,7 +263,7 @@ describe("LibraryPage asset count", () => {
 describe("LibraryPage selection bar", () => {
   it("sits in the grid's box, apart from the pager", async () => {
     library.total = 120;
-    mount("/library");
+    mount("/library?view=everything");
     await userEvent.click(screen.getByRole("button", { name: "Select asset 1" }));
     const box = screen.getByText("bulk bar").parentElement!;
     expect(box).toContainElement(screen.getByText("grid"));
@@ -290,16 +294,16 @@ describe("LibraryPage load failure", () => {
 
   it("keeps the pager below the error when a page change fails", async () => {
     library.total = 120;
-    mount("/library");
+    mount("/library?view=everything");
     library.failed = true;
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(screen.getByText("Couldn't load assets")).toBeInTheDocument();
-    expect(query()).toBe("?page=2");
+    expect(query()).toBe("?view=everything&page=2");
     expect(screen.getByRole("button", { name: "Page 2" })).toHaveAttribute("aria-current", "page");
 
     library.failed = false;
     await userEvent.click(screen.getByRole("button", { name: "Page 3" }));
-    expect(query()).toBe("?page=3");
+    expect(query()).toBe("?view=everything&page=3");
     expect(lastPage()).toEqual({ limit: 50, offset: 100 });
     expect(screen.getByText("grid")).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load assets")).toBeNull();
@@ -308,7 +312,7 @@ describe("LibraryPage load failure", () => {
   // The remembered total belongs to the search it was loaded for.
   it("hides the pager when a changed search fails", async () => {
     library.total = 120;
-    mount("/library");
+    mount("/library?view=everything");
     expect(pager()).toHaveTextContent("Page 1 of 3");
     library.failed = true;
     await typeSearch("x");
@@ -318,15 +322,15 @@ describe("LibraryPage load failure", () => {
 
   it("does not remember the old search's total while the new one loads", async () => {
     library.total = 120;
-    const { rerender } = mount("/library");
+    const { rerender } = mount("/library?view=everything");
     library.placeholder = true;
     await typeSearch("x");
-    expect(query()).toBe("?q=x");
+    expect(query()).toBe("?view=everything&q=x");
     expect(pager()).toHaveTextContent("Page 1 of 3");
 
     library.placeholder = false;
     library.failed = true;
-    rerender(page("/library"));
+    rerender(page("/library?view=everything"));
     expect(screen.getByText("Couldn't load assets")).toBeInTheDocument();
     expect(pager()).toBeNull();
   });
@@ -335,7 +339,7 @@ describe("LibraryPage load failure", () => {
 describe("LibraryPage density", () => {
   it.each(["small", "large"])("draws the grid at the library's %s density", (density) => {
     settings.data = { grid_density_default: density };
-    mount("/library");
+    mount("/library?view=everything");
     expect(settings.densities).not.toHaveLength(0);
     expect(settings.densities.every((d) => d === density)).toBe(true);
   });
@@ -343,13 +347,13 @@ describe("LibraryPage density", () => {
   it("waits for the settings before drawing the grid", () => {
     settings.data = null;
     settings.loading = true;
-    const { rerender } = mount("/library");
+    const { rerender } = mount("/library?view=everything");
     expect(screen.getByText("Loading…")).toBeInTheDocument();
     expect(screen.queryByText("grid")).toBeNull();
 
     settings.data = { grid_density_default: "small" };
     settings.loading = false;
-    rerender(page("/library"));
+    rerender(page("/library?view=everything"));
     expect(screen.getByText("grid")).toBeInTheDocument();
     expect(settings.densities.every((d) => d === "small")).toBe(true);
   });
@@ -357,14 +361,14 @@ describe("LibraryPage density", () => {
   it("shows a failed load without waiting for the settings", () => {
     settings.loading = true;
     library.failed = true;
-    mount("/library");
+    mount("/library?view=everything");
     expect(screen.getByText("Couldn't load assets")).toBeInTheDocument();
   });
 
   it("shows an empty library without waiting for the settings", () => {
     settings.loading = true;
     library.total = 0;
-    mount("/library");
+    mount("/library?view=everything");
     expect(screen.queryByText("Loading…")).toBeNull();
     expect(screen.getByText("grid")).toBeInTheDocument();
   });
@@ -372,7 +376,7 @@ describe("LibraryPage density", () => {
   it("draws the grid at the default density when the settings failed", () => {
     settings.data = null;
     settings.loading = false;
-    mount("/library");
+    mount("/library?view=everything");
     expect(screen.getByText("grid")).toBeInTheDocument();
     expect(settings.densities.every((d) => d === undefined)).toBe(true);
   });
@@ -385,13 +389,13 @@ describe("LibraryPage tags", () => {
   });
 
   it("opens the tag picker on T", async () => {
-    mount("/library");
+    mount("/library?view=everything");
     await userEvent.keyboard("t");
     expect(screen.getByLabelText("tags")).toHaveTextContent("open:");
   });
 
   it("leaves T to the search box while typing", async () => {
-    mount("/library");
+    mount("/library?view=everything");
     await typeSearch("t");
     expect(screen.getByLabelText("tags")).toHaveTextContent("closed:");
   });
@@ -399,7 +403,7 @@ describe("LibraryPage tags", () => {
 
 describe("LibraryPage keys in an overlay", () => {
   it("leaves Enter and the arrows to a popover or dialog", async () => {
-    mount("/library");
+    mount("/library?view=everything");
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     const button = document.createElement("button");
