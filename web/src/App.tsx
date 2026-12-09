@@ -14,7 +14,6 @@ import { PackagePage } from "@/pages/PackagePage";
 import { ProjectDetailPage } from "@/pages/ProjectDetailPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SettingsPage } from "@/pages/SettingsPage";
-import { TagIndexPage } from "@/pages/TagIndexPage";
 import { TriagePage } from "@/pages/TriagePage";
 
 export default function App() {
@@ -29,7 +28,7 @@ export default function App() {
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/library/:assetId" element={<LibraryPage />} />
           <Route path="/library/:assetId/package" element={<PackagePage />} />
-          <Route path="/tags" element={<TagIndexPage />} />
+          <Route path="/tags" element={<Navigate to="/library" replace />} />
           <Route path="/queue" element={<TriagePage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:id" element={<ProjectDetailPage />} />

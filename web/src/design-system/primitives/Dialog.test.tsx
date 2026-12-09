@@ -7,7 +7,7 @@ import { Button } from "./Button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "./Dialog";
 
 // Damson opens dialogs from state rather than through a DialogTrigger, as
-// AddByLocationButton and New project do; the dialog may unmount on close.
+// AddByLocationDialog and New project do; the dialog may unmount on close.
 function Opener({ unmount }: { unmount?: boolean }) {
   const [open, setOpen] = useState(false);
   const dialog = (

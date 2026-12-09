@@ -33,8 +33,13 @@ export function LibraryFiltersButton({ filters }: { filters: AssetFilters }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="secondary" leadingIcon={<SlidersHorizontal size={12} />}>
-          Filters
+        <Button
+          variant="secondary"
+          className="min-w-8 px-2"
+          leadingIcon={<SlidersHorizontal size={14} />}
+          title="Filters"
+        >
+          <span className="sr-only">Filters</span>
           {count > 0 && (
             <Badge tone="accent" shape="pill">
               {count}

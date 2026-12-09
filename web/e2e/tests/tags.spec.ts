@@ -65,6 +65,8 @@ test.describe("Tags", () => {
     const session = await seed(request);
     await installSession(page, session);
     await page.goto("/library");
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Everything", exact: true }).click();
     await expectShown(page, ["Knight Pack", "Slime Pack", "Oak Pack", "Sword Pack"]);
 
     const toolbar = page.getByRole("toolbar");
@@ -110,28 +112,61 @@ test.describe("Tags", () => {
     await expect(chips).toHaveCount(0);
   });
 
-  test("a tag index card opens the library filtered to its tag", async ({
+  test("browses curated categories and opens a subcategory directly", async ({
     page,
     request,
     noConsoleErrors,
   }) => {
     void noConsoleErrors;
     const session = await seed(request);
+    const { asset_id } = await createReferenceAsset(request, session, "Animation Pack");
+    await tagAsset(request, session, asset_id, "animations");
     await installSession(page, session);
     await page.goto("/library");
-    await page.getByRole("link", { name: "Tag index" }).click();
 
-    await expect(page.getByRole("heading", { level: 1, name: "Tag index" })).toBeVisible();
-    const threeD = page.getByRole("region", { name: "3d" });
-    await expect(threeD.getByRole("button")).toHaveText([
-      /characters\s*2\s*creatures 1 · humanoid 1/,
-      /charactersets\s*1/,
-      /vegetation\s*1\s*trees 1/,
-    ]);
+    await expect(page.getByRole("heading", { name: "Browse categories" })).toHaveCount(0);
+    for (const category of [
+      "2D",
+      "3D",
+      "Animations",
+      "Audio",
+      "Tools",
+      "Templates",
+      "Textures",
+      "VFX",
+    ]) {
+      await expect(page.getByRole("region", { name: category, exact: true })).toBeVisible();
+    }
 
-    await threeD.getByRole("button", { name: "3d / characters, 2 assets" }).click();
-    await expect(page).toHaveURL(/\/library\?tag=3d%2Fcharacters$/);
+    const animations = page.getByRole("region", { name: "Animations", exact: true });
+    await animations.getByRole("button", { name: "View all Animations assets" }).click();
+    await expect(card(page, "Animation Pack")).toBeVisible();
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Browse", exact: true }).click();
+
+    const threeD = page.getByRole("region", { name: "3D", exact: true });
+    await expect(threeD.getByText("4 assets", { exact: true })).toBeVisible();
+    await expect(threeD.getByRole("button", { name: "Environments", exact: true })).toHaveCount(0);
+    await threeD.getByRole("link", { name: "3D", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Environments", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Browse", exact: true }).click();
+    await threeD.getByRole("button", { name: "Characters, 2 assets", exact: true }).click();
     await expectShown(page, ["Knight Pack", "Slime Pack"]);
+
+    await page.reload();
+    await expectShown(page, ["Knight Pack", "Slime Pack"]);
+
+    const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+    await breadcrumb.getByRole("link", { name: "3D" }).click();
+    await expect(page.getByRole("heading", { name: "Subcategories" })).toBeVisible();
+    await page.getByRole("button", { name: /^Vegetation/ }).click();
+    await expectShown(page, ["Oak Pack"]);
+
+    await page.getByRole("button", { name: "View", exact: true }).click();
+
+    await page.getByRole("menuitemradio", { name: "Everything", exact: true }).click();
+    await expectShown(page, ["Knight Pack", "Slime Pack", "Oak Pack", "Sword Pack"]);
   });
 
   test("the picker fits a 400px screen and steps back up a level", async ({
@@ -142,6 +177,10 @@ test.describe("Tags", () => {
     void noConsoleErrors;
     await page.setViewportSize({ width: 400, height: 800 });
     const session = await seed(request);
+    const { asset_id } = await createReferenceAsset(request, session, "Long tag list");
+    for (let index = 10; index < 30; index++) {
+      await tagAsset(request, session, asset_id, `top-level-${index}`);
+    }
     await installSession(page, session);
     await page.goto("/library?tag=3d%2Fcharacters%2Fhumanoid");
     await expectShown(page, ["Knight Pack"]);
@@ -157,7 +196,17 @@ test.describe("Tags", () => {
     ).toBeChecked();
     await expect(picker.getByRole("list", { name: "Top-level tags" })).toBeHidden();
     await picker.getByRole("button", { name: /Up a level from\s*characters/ }).click();
-    await expect(picker.getByRole("list", { name: "Top-level tags" })).toBeVisible();
+    const topLevel = picker.getByRole("list", { name: "Top-level tags" });
+    await expect(topLevel).toBeVisible();
+    const footer = picker.getByRole("button", { name: "Show results" });
+    const listBox = await topLevel.boundingBox();
+    const footerBox = await footer.boundingBox();
+    expect(listBox && footerBox && listBox.y + listBox.height <= footerBox.y).toBe(true);
+    const lastTag = topLevel.getByRole("button", { name: /^top-level-29/ });
+    await expect(lastTag).not.toBeInViewport();
+    await lastTag.scrollIntoViewIfNeeded();
+    await expect(lastTag).toBeInViewport();
+    await expect(footer).toBeInViewport();
 
     await picker.getByRole("checkbox", { name: "Select 3d/vegetation" }).click();
     await picker.getByRole("button", { name: "Show results" }).click();

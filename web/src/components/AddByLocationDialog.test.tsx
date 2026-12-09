@@ -17,7 +17,7 @@ vi.mock("@/components/filebrowser/useFileObjectUrl", () => ({
   useBlobUrl: () => undefined,
 }));
 
-const { AddByLocationButton, AddByLocationDialog } = await import("./AddByLocationDialog");
+const { AddAssetButton, AddByLocationDialog } = await import("./AddByLocationDialog");
 
 type Route = (init?: RequestInit) => unknown;
 let routes: Record<string, Route>;
@@ -173,10 +173,12 @@ describe("AddByLocationDialog", () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
     render(
       <QueryClientProvider client={client}>
-        <AddByLocationButton onOpenAsset={() => {}} />
+        <AddAssetButton onOpenAsset={() => {}} />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add by location" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(screen.getByRole("radio", { name: "Upload", checked: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Add by location" }));
     fireEvent.change(screen.getByLabelText("Store link"), {
       target: { value: "https://assetstore.unity.com/packages/k-1" },
     });

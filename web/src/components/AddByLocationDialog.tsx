@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { MapPin } from "lucide-react";
+import { Plus, UploadCloud } from "lucide-react";
+import { useDropzone } from "react-dropzone";
 
 import { ApiError } from "@/api";
+import { useLibraryUpload } from "@/components/DropZone";
 import { ProxiedImage } from "@/components/detail/MetadataActions";
 import {
   Button,
@@ -12,8 +14,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
+  DropOverlay,
   FieldRow,
   Input,
+  SegmentedControl,
 } from "@/design-system";
 import { useStoreLookupBatch } from "@/hooks/useDataQueries";
 import {
@@ -41,47 +46,106 @@ const RESULT_TITLE: Record<ReferenceRecordResult["outcome"], string> = {
   exists: "Already in your library",
 };
 
-/**
- * AddByLocationButton opens the dialog that records an asset by where it lives
- * (a path on the NFS store and/or a store link) without importing its data.
- * It outlives the dialog, so it follows the store lookups recorded links
- * queue and refreshes the library when they land.
- */
-export function AddByLocationButton({ onOpenAsset }: { onOpenAsset: (id: number) => void }) {
-  const [open, setOpen] = useState(false);
-  // The server runs lookups one at a time, in order, so once the latest
-  // record's lookup is done the earlier ones are too.
+export function AddAssetButton({ onOpenAsset }: { onOpenAsset: (id: number) => void }) {
+  const [step, setStep] = useState<"upload" | "location" | null>(null);
+  // Keep watching after the dialog closes so the library refreshes when the
+  // latest queued store lookup finishes.
   const [lookupBatchId, setLookupBatchId] = useState<number | null>(null);
   useStoreLookupBatch(lookupBatchId);
   return (
-    <>
-      <Button variant="secondary" leadingIcon={<MapPin size={12} />} onClick={() => setOpen(true)}>
-        {/* Icon only on a narrow screen, so the library toolbar keeps to two rows. */}
-        <span className="max-sm:sr-only">Add by location</span>
-      </Button>
-      {open && (
-        <AddByLocationDialog
-          onOpenChange={setOpen}
-          onLookupQueued={setLookupBatchId}
-          onOpenAsset={(id) => {
-            setOpen(false);
-            onOpenAsset(id);
-          }}
-        />
-      )}
-    </>
+    <Dialog open={step !== null} onOpenChange={(open) => setStep(open ? "upload" : null)}>
+      <DialogTrigger asChild>
+        <Button variant="primary" leadingIcon={<Plus size={12} />}>
+          Add
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="h-84" closeClassName="top-5 right-5 h-7 w-7">
+        <DialogHeader>
+          <DialogTitle>Add assets</DialogTitle>
+          <SegmentedControl
+            aria-label="Add method"
+            className="self-start"
+            value={step ?? "upload"}
+            onValueChange={setStep}
+            options={[
+              { value: "upload", label: "Upload" },
+              { value: "location", label: "Add by location" },
+            ]}
+          />
+        </DialogHeader>
+        {step === "location" ? (
+          <AddByLocationForm
+            onOpenChange={() => setStep(null)}
+            onLookupQueued={setLookupBatchId}
+            onOpenAsset={(id) => {
+              setStep(null);
+              onOpenAsset(id);
+            }}
+          />
+        ) : (
+          <UploadPanel onFilesSelected={() => setStep(null)} />
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
-export function AddByLocationDialog({
-  onOpenChange,
-  onOpenAsset,
-  onLookupQueued,
-}: {
+function UploadPanel({ onFilesSelected }: { onFilesSelected: () => void }) {
+  const upload = useLibraryUpload();
+  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
+    onDrop: (files) => {
+      if (!upload || files.length === 0) return;
+      onFilesSelected();
+      upload(files);
+    },
+    disabled: !upload,
+    noClick: true,
+    noKeyboard: true,
+    noDragEventsBubbling: true,
+  });
+
+  return (
+    <DialogBody className="flex flex-col">
+      <div
+        {...getRootProps({
+          role: "region",
+          "aria-label": "Upload files",
+          className:
+            "relative flex flex-1 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border px-4 py-6 text-center",
+        })}
+      >
+        <input {...getInputProps()} />
+        <UploadCloud size={28} aria-hidden className="text-muted-foreground" />
+        <DialogDescription>Drag and drop files here</DialogDescription>
+        <Button variant="secondary" onClick={open} disabled={!upload}>
+          Browse files
+        </Button>
+        <DropOverlay active={isDragActive} />
+      </div>
+    </DialogBody>
+  );
+}
+
+interface AddByLocationProps {
   onOpenChange: (open: boolean) => void;
   onOpenAsset: (id: number) => void;
   onLookupQueued?: (batchId: number) => void;
-}) {
+}
+
+export function AddByLocationDialog(props: AddByLocationProps) {
+  return (
+    <Dialog open onOpenChange={props.onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add by location</DialogTitle>
+        </DialogHeader>
+        <AddByLocationForm {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddByLocationForm({ onOpenChange, onOpenAsset, onLookupQueued }: AddByLocationProps) {
   const record = useRecordReference();
   const preview = usePreviewMetadata();
   const [path, setPath] = useState("");
@@ -133,109 +197,106 @@ export function AddByLocationDialog({
   const showError = error && !(error instanceof ApiError && error.status === 422);
 
   return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Add by location</DialogTitle>
-          <DialogDescription>
-            Record an asset by where it lives. Nothing is imported, and Damson never opens the path.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          {result ? (
-            <div className="flex flex-col gap-1" role="status">
-              <p className="text-ui font-medium text-foreground">{RESULT_TITLE[result.outcome]}</p>
-              <p className="text-label text-muted-foreground">{result.name}</p>
-              {result.lookup_batch_id ? (
-                <p className="text-label text-subtle-foreground">
-                  The store details fill in once the store link has been looked up.
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <form
-              className="flex flex-col gap-2.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit();
-              }}
-            >
-              <FieldRow label="Path">
-                <Input
-                  value={path}
-                  onChange={(e) => {
-                    setPath(e.currentTarget.value);
-                    // The server decides afresh whether a name is needed.
-                    setNeedsName(false);
-                  }}
-                  placeholder="/mnt/assets/Publisher/Pack.unitypackage"
-                  aria-label="Path"
-                  className="font-mono"
-                  autoFocus
-                />
-              </FieldRow>
-              <FieldRow label="Store link">
-                <Input
-                  value={link}
-                  onChange={(e) => {
-                    setLink(e.currentTarget.value);
-                    setNeedsName(false);
-                  }}
-                  placeholder="https://assetstore.unity.com/packages/…"
-                  aria-label="Store link"
-                />
-              </FieldRow>
-              <StoreMatch
-                pending={preview.isPending}
-                failed={preview.isError}
-                title={preview.data?.title}
-                publisher={preview.data?.publisher}
-                cover={preview.data?.cover_url}
+    <>
+      <DialogBody className="flex flex-col gap-3">
+        <DialogDescription>
+          Record an asset using a file path, a store link, or both.
+        </DialogDescription>
+        {result ? (
+          <div className="flex flex-col gap-1" role="status">
+            <p className="text-ui font-medium text-foreground">{RESULT_TITLE[result.outcome]}</p>
+            <p className="text-label text-muted-foreground">{result.name}</p>
+            {result.lookup_batch_id ? (
+              <p className="text-label text-subtle-foreground">
+                The store details fill in once the store link has been looked up.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <form
+            className="flex flex-col gap-2.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <FieldRow label="Path">
+              <Input
+                value={path}
+                onChange={(e) => {
+                  setPath(e.currentTarget.value);
+                  // The server decides afresh whether a name is needed.
+                  setNeedsName(false);
+                }}
+                placeholder="/mnt/assets/Publisher/Pack.unitypackage"
+                aria-label="Path"
+                className="h-9 w-full"
+                autoFocus
               />
-              {needsName && (
-                <>
-                  <FieldRow label="Name">
-                    <Input
-                      value={name}
-                      onChange={(e) => setName(e.currentTarget.value)}
-                      aria-label="Name"
-                      autoFocus
-                    />
-                  </FieldRow>
-                  <p className="text-label text-subtle-foreground">
-                    Neither the path nor the store link gives a name, so name it here.
-                  </p>
-                </>
-              )}
-              {showError && <p className="text-label text-destructive">{error.message}</p>}
-              {/* Lets Enter submit from any field. */}
-              <button type="submit" hidden />
-            </form>
-          )}
-        </DialogBody>
-        <DialogFooter>
-          {result ? (
-            <>
-              <Button variant="ghost" onClick={() => onOpenChange(false)}>
-                Done
-              </Button>
-              <Button variant="primary" onClick={() => onOpenAsset(result.asset_id)}>
-                Open asset
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button variant="ghost" onClick={() => onOpenChange(false)}>
-                Cancel
-              </Button>
-              <Button variant="primary" onClick={submit} disabled={!canSubmit || record.isPending}>
-                {record.isPending ? "Adding…" : "Add"}
-              </Button>
-            </>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            </FieldRow>
+            <FieldRow label="Store link">
+              <Input
+                value={link}
+                onChange={(e) => {
+                  setLink(e.currentTarget.value);
+                  setNeedsName(false);
+                }}
+                placeholder="https://assetstore.unity.com/packages/…"
+                aria-label="Store link"
+                className="h-9 w-full"
+              />
+            </FieldRow>
+            <StoreMatch
+              pending={preview.isPending}
+              failed={preview.isError}
+              title={preview.data?.title}
+              publisher={preview.data?.publisher}
+              cover={preview.data?.cover_url}
+            />
+            {needsName && (
+              <>
+                <FieldRow label="Name">
+                  <Input
+                    value={name}
+                    onChange={(e) => setName(e.currentTarget.value)}
+                    aria-label="Name"
+                    className="h-9 w-full"
+                    autoFocus
+                  />
+                </FieldRow>
+                <p className="text-label text-subtle-foreground">
+                  Neither the path nor the store link gives a name, so name it here.
+                </p>
+              </>
+            )}
+            {showError && <p className="text-label text-destructive">{error.message}</p>}
+            {/* Lets Enter submit from any field. */}
+            <button type="submit" hidden />
+          </form>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        {result ? (
+          <>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              Done
+            </Button>
+            <Button variant="primary" onClick={() => onOpenAsset(result.asset_id)}>
+              Open asset
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={submit} disabled={!canSubmit || record.isPending}>
+              {record.isPending ? "Adding…" : "Add"}
+            </Button>
+          </>
+        )}
+      </DialogFooter>
+    </>
   );
 }
 

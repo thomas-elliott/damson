@@ -44,7 +44,8 @@ test.describe("Inviting a team member", () => {
       await member.getByLabel("Password", { exact: true }).fill(MEMBER_PASSWORD);
       await member.getByRole("button", { name: /sign in/i }).click();
       await expect(member).toHaveURL(/\/library$/);
-      await expect(member.getByRole("heading", { level: 1, name: "Personal" })).toBeVisible();
+      await member.getByRole("button", { name: "View", exact: true }).click();
+      await member.getByRole("menuitemradio", { name: "Everything", exact: true }).click();
       await expect(member.getByRole("button", { name: /\bteam asset\b/i })).toBeVisible();
       await expect(member.getByText("No library access yet")).toHaveCount(0);
     } finally {

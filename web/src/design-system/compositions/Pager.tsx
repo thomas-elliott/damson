@@ -1,4 +1,4 @@
-import { type HTMLAttributes } from "react";
+import { type HTMLAttributes, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/design-system/primitives/Button";
@@ -14,6 +14,7 @@ import { cn } from "@/design-system/utils";
 
 export interface PagerProps extends Omit<HTMLAttributes<HTMLElement>, "onChange"> {
   /** 1-based. */
+  leading?: ReactNode;
   page: number;
   pageCount: number;
   onPageChange: (page: number) => void;
@@ -29,6 +30,7 @@ export interface PagerProps extends Omit<HTMLAttributes<HTMLElement>, "onChange"
  * the current page carries `aria-current="page"`.
  */
 export function Pager({
+  leading,
   page,
   pageCount,
   onPageChange,
@@ -46,6 +48,7 @@ export function Pager({
       className={cn("flex items-center gap-1 text-label text-subtle-foreground", className)}
       {...props}
     >
+      {leading}
       <IconButton
         aria-label="Previous page"
         size="sm"

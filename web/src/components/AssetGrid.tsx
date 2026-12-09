@@ -18,7 +18,6 @@ const MIN_CELL_WIDTH: Record<GridDensity, number> = { small: 140, medium: 180, l
 const NARROW_WIDTH = 480;
 const COVER_ASPECT = 4 / 3; // height over width.
 const GAP = 12;
-const PADDING = 14; // p-3.5
 
 /**
  * Library grid — virtualised with @tanstack/react-virtual so multi-thousand
@@ -45,12 +44,12 @@ export function AssetGrid({
   onColumnsChange?: (columns: number) => void;
   /** The library's grid density; sets the minimum card width. */
   density?: GridDensity;
-  /** Width of a panel floating over the grid's right edge; the cards reflow beside it. */
+  /** Space reserved for the detail panel at the right edge. */
   reservedRight?: number;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const minCellWidth = MIN_CELL_WIDTH[density] ?? MIN_CELL_WIDTH.medium;
-  const { columns, cellWidth } = useGridMetrics(scrollRef, minCellWidth);
+  const { columns, cellWidth } = useGridMetrics(scrollRef, minCellWidth, reservedRight);
   useEffect(() => {
     onColumnsChange?.(columns);
   }, [columns, onColumnsChange]);
@@ -74,9 +73,13 @@ export function AssetGrid({
     overscan: 4,
   });
 
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [virtualizer, cellWidth]);
+
   // Keep the keyboard-selected card in view. We compute the row that
   // contains `selectedId` and ask the virtualiser to scroll to it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (selectedId == null) return;
     const i = assets.findIndex((a) => a.id === selectedId);
     if (i < 0) return;
@@ -86,8 +89,8 @@ export function AssetGrid({
   return (
     <div
       ref={scrollRef}
-      className="flex-1 overflow-auto p-3.5"
-      style={reservedRight > 0 ? { paddingRight: reservedRight + PADDING } : undefined}
+      className="flex-1 overflow-auto p-3.5 [scrollbar-gutter:stable]"
+      style={{ paddingInlineEnd: `calc(var(--spacing) * 3.5 + ${reservedRight}px)` }}
     >
       {assets.length === 0 ? (
         <EmptyState
@@ -166,7 +169,9 @@ function GridCard({
         <div
           className={cn(
             "absolute left-2 top-2 z-10 transition-opacity",
-            checked || selectionActive ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+            checked || selectionActive
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
           )}
         >
           <Checkbox
@@ -181,7 +186,7 @@ function GridCard({
         publisher={a.publisher}
         data-asset-id={a.id}
         imageUrl={imageUrl}
-        selected={selected || checked}
+        selected={selected}
         onSelect={() => onOpen?.(a.id)}
         sub={
           // A reference asset holds no files, so a size would read "0 B".
@@ -211,6 +216,7 @@ function GridCard({
 function useGridMetrics(
   ref: React.RefObject<HTMLDivElement | null>,
   minCellWidth: number,
+  reservedRight: number,
 ): {
   columns: number;
   cellWidth: number;
@@ -221,7 +227,6 @@ function useGridMetrics(
     if (!el) return;
     const compute = () => {
       if (!el.isConnected) return;
-      // The content width: a panel over the grid widens the right padding.
       const style = getComputedStyle(el);
       const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
       const w = el.clientWidth - padding;
@@ -236,6 +241,6 @@ function useGridMetrics(
     const ro = new ResizeObserver(compute);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref, minCellWidth]);
+  }, [ref, minCellWidth, reservedRight]);
   return metrics;
 }

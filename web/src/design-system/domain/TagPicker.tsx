@@ -172,12 +172,12 @@ export function TagPicker({
       ) : (
         // A narrow picker shows the last two columns; each heading steps up a
         // level, so a column out of view is one click away.
-        <div className="grid h-64 grid-cols-2 @[600px]:grid-cols-4">
+        <div className="grid h-64 grid-cols-2 grid-rows-[minmax(0,1fr)] @[600px]:grid-cols-4">
           {visibleParents.map((parent, i) => (
             <div
               key={parent ?? ""}
               className={cn(
-                "flex min-w-0 flex-col border-r border-border p-1.5 last:border-r-0",
+                "flex min-h-0 min-w-0 flex-col border-r border-border p-1.5 last:border-r-0",
                 i < visibleParents.length - 2 && "hidden @[600px]:flex",
               )}
             >
@@ -185,7 +185,7 @@ export function TagPicker({
                 <button
                   type="button"
                   onClick={() => setOpenPath(parentOf(parent))}
-                  className="flex items-center gap-0.5 rounded-sm px-2 pb-1.5 pt-1 text-left text-overline text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex shrink-0 items-center gap-0.5 rounded-sm px-2 pb-1.5 pt-1 text-left text-overline text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <ChevronLeft size={12} aria-hidden className="shrink-0" />
                   <span className="truncate">
@@ -194,13 +194,13 @@ export function TagPicker({
                   </span>
                 </button>
               ) : (
-                <span className="px-2 pb-1.5 pt-1 text-overline text-subtle-foreground">
+                <span className="shrink-0 px-2 pb-1.5 pt-1 text-overline text-subtle-foreground">
                   Top level
                 </span>
               )}
               <ul
                 aria-label={parent ? `Tags in ${parent}` : "Top-level tags"}
-                className="flex flex-col gap-px overflow-y-auto"
+                className="flex min-h-0 flex-col gap-px overflow-y-auto"
               >
                 {(childrenOf.get(parent) ?? []).map((path) =>
                   row(path, { tickable: parent !== null }),

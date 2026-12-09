@@ -29,6 +29,8 @@ export interface DetailPanelProps extends Omit<HTMLAttributes<HTMLElement>, "tit
   /** When true, the panel fills its positioned ancestor (covers main area).
    *  `width` is ignored. Slide-in animation still plays on first mount. */
   fullscreen?: boolean;
+  /** When supplied, animate the overlay between open and closed states. */
+  open?: boolean;
 }
 
 // An overlay opens over whatever the user was working in, so it takes focus
@@ -40,7 +42,7 @@ function useOverlayFocus(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     const opener = document.activeElement as HTMLElement | null;
-    headingRef.current?.focus();
+    headingRef.current?.focus({ preventScroll: true });
     const panel = panelRef.current;
     return () => {
       const active = document.activeElement;
@@ -77,12 +79,14 @@ export const DetailPanel = forwardRef<HTMLElement, DetailPanelProps>(function De
     minWidth = 320,
     maxWidth,
     fullscreen,
+    open,
     ...props
   },
   ref,
 ) {
   const titleId = useId();
-  const { headingRef, panelRef } = useOverlayFocus(variant === "overlay");
+  const overlay = variant === "overlay";
+  const { headingRef, panelRef } = useOverlayFocus(overlay && open !== false);
   const setRefs = (node: HTMLElement | null) => {
     panelRef.current = node;
     if (typeof ref === "function") ref(node);
@@ -97,17 +101,20 @@ export const DetailPanel = forwardRef<HTMLElement, DetailPanelProps>(function De
       aria-labelledby={titleId}
       className={cn(
         "flex h-full flex-col border-l border-border bg-card text-foreground",
-        variant === "overlay" &&
-          !fullscreen &&
-          "absolute right-0 top-0 z-detail animate-slide-in-right shadow-lg",
-        variant === "overlay" &&
-          fullscreen &&
-          "absolute inset-0 z-detail animate-slide-in-right shadow-lg",
+        overlay && "absolute z-detail shadow-lg",
+        overlay && (fullscreen ? "inset-0" : "right-0 top-0"),
+        overlay && open === undefined && "motion-safe:animate-slide-in-right",
+        overlay &&
+          open !== undefined &&
+          "motion-safe:transition-[translate,visibility] motion-safe:duration-normal motion-safe:ease-standard",
+        overlay && open === true && "visible translate-x-0 motion-safe:starting:translate-x-full",
+        overlay && open === false && "invisible translate-x-full",
         !width && variant === "overlay" && !fullscreen && "w-detail",
         !width && variant === "flush" && "w-full",
         className,
       )}
       style={style}
+      inert={overlay && open === false ? true : undefined}
       {...props}
     >
       {resizable && variant === "overlay" && !fullscreen && onWidthChange && (

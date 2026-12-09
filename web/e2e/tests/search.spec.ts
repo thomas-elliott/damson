@@ -31,6 +31,8 @@ test.describe("Library search (Postgres tsvector)", () => {
 
     await installSession(page, session);
     await page.goto("/library");
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Everything", exact: true }).click();
 
     const alpha = page.getByRole("button", { name: /\balpha pack\b/i });
     const beta = page.getByRole("button", { name: /\bbeta pack\b/i });

@@ -69,6 +69,8 @@ func TestGetAssets_FiltersByTagPaths(t *testing.T) {
 	}{
 		{"tag_path=3d/characters", []string{"both", "characters", "humanoid"}},
 		{"tag_path=3d/characters&tag_path=3d/vegetation", []string{"both", "characters", "humanoid", "tree"}},
+		{"category_path=3d/characters&category_path=3d/vegetation", []string{"both", "characters", "humanoid", "tree"}},
+		{"category_path=3d/characters&tag_path=3d/vegetation", []string{"both"}},
 		{"tag_path=3d/characters/humanoid", []string{"humanoid"}},
 		{"tag_path=2d/ui_kit", []string{"underscore"}},
 		{"tag_path=3d/characters&tag_path=+3d/characters/+", []string{"both", "characters", "humanoid"}},

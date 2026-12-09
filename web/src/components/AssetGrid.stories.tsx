@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, waitFor, within } from "storybook/test";
 
+import { DetailPanel } from "@/design-system";
 import type { AssetRow } from "@/hooks/useDataQueries";
 
 import { AssetGrid } from "./AssetGrid";
@@ -66,7 +67,10 @@ const MANY: AssetRow[] = Array.from({ length: 12 }, (_, i) => ({
 // a smaller density fits more cards on a row.
 function FixedWidth(Story: () => React.ReactNode) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", width: 800, height: 600 }}>
+    <div
+      className="relative overflow-x-clip"
+      style={{ display: "flex", flexDirection: "column", width: 800, height: 600 }}
+    >
       {Story()}
     </div>
   );
@@ -94,12 +98,19 @@ export const LargeDensity: Story = {
   },
 };
 
-/** A panel over the grid's right edge: the cards reflow into the space beside it. */
+/** The grid fits beside the detail panel. */
 export const BesidePanel: Story = {
-  args: { assets: MANY, density: "medium", reservedRight: 440 },
+  args: { assets: MANY, density: "medium", selectedId: MANY[0].id, reservedRight: 440 },
   decorators: [FixedWidth],
+  render: (args) => (
+    <>
+      <AssetGrid {...args} />
+      <DetailPanel title="Pack 1" open>
+        Asset details
+      </DetailPanel>
+    </>
+  ),
   play: async ({ canvasElement }) => {
-    // 800px less the 440px panel is narrow: two cards at the small width, not four.
     await waitFor(() => expect(firstRowCards(canvasElement)).toBe(2));
   },
 };

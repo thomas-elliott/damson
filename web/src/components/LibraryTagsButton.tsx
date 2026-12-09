@@ -43,11 +43,13 @@ export function LibraryTagsButton({
       <PopoverTrigger asChild>
         <Button
           variant="secondary"
+          className="min-w-8 px-2"
           pressed={open}
-          leadingIcon={<Tags size={12} />}
+          leadingIcon={<Tags size={14} />}
           aria-keyshortcuts="t"
+          title="Tags"
         >
-          Tags
+          <span className="sr-only">Tags</span>
           {selected.length > 0 && (
             <Badge tone="accent" shape="pill">
               {selected.length}
@@ -57,7 +59,7 @@ export function LibraryTagsButton({
       </PopoverTrigger>
       <PopoverContent
         aria-label="Tags"
-        className="w-[760px] max-w-[calc(100vw-1rem)] p-0"
+        className="max-h-(--radix-popover-content-available-height) w-[760px] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
         collisionPadding={8}
       >
         <TagPickerBody
