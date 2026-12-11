@@ -380,3 +380,97 @@ func TestCustomPack_ProcessesFilesAndRetainsUsablePreviews(t *testing.T) {
 		t.Fatalf("custom pack missing from search: %s", list.Body.String())
 	}
 }
+
+// Cancelling a pack must not wait for transfers in flight, and nothing they
+// send after the cancel may be recorded or left in multipart storage.
+func TestCustomPack_CancelDoesNotWaitForTransfers(t *testing.T) {
+	h, db, store := newChunkedHandler(t)
+	u := seedUser(t, db, "pack-cancel@example.com")
+	seedLibraryAndSwitch(t, h, u)
+	r := setupRouter(h, u)
+	payload := []byte("two chunks worth")
+	pack := openTestPack(t, r, packInput{Name: "Slow", Files: []packInputFile{
+		{Path: "small.txt", Size: 5}, {Path: "large.bin", Size: int64(len(payload))},
+	}})
+	w := performRequest(r, http.MethodPost, pack.file(1)+"/multipart", map[string]string{"sha256": hexSum(payload)})
+	requireStatus(t, w, http.StatusOK)
+	upload := jsonResponse[uploadSessionResponse](t, w)
+
+	slowPut := func(path string, first []byte) (*io.PipeWriter, <-chan int) {
+		body, sender := io.Pipe()
+		done := make(chan int, 1)
+		go func() {
+			req := httptest.NewRequest(http.MethodPut, path, body)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			done <- rec.Code
+		}()
+		if _, err := sender.Write(first); err != nil {
+			t.Fatal(err)
+		}
+		return sender, done
+	}
+	smallSender, smallDone := slowPut(pack.file(0), []byte("sm"))
+	partSender, partDone := slowPut(chunkPath(upload.UploadID, 0), payload[:2])
+
+	cancelled := make(chan int, 1)
+	go func() { cancelled <- performRequest(r, http.MethodDelete, pack.route(), nil).Code }()
+	select {
+	case code := <-cancelled:
+		if code != http.StatusNoContent {
+			t.Fatalf("cancel: status %d", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel waited for the uploads in flight")
+	}
+
+	for _, tc := range []struct {
+		sender *io.PipeWriter
+		rest   []byte
+		done   <-chan int
+	}{{smallSender, []byte("all"), smallDone}, {partSender, payload[2:testChunkBytes], partDone}} {
+		if _, err := tc.sender.Write(tc.rest); err != nil {
+			t.Fatal(err)
+		}
+		if err := tc.sender.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if code := <-tc.done; code != http.StatusConflict {
+			t.Fatalf("upload after cancel: status %d, want %d", code, http.StatusConflict)
+		}
+	}
+	var recorded int64
+	if err := db.Model(&models.PackFile{}).Where("pack_session_id = ? AND object_key <> ''", pack.ID).Count(&recorded).Error; err != nil {
+		t.Fatal(err)
+	}
+	if recorded != 0 {
+		t.Fatalf("%d files recorded after the cancel", recorded)
+	}
+	assertUploadClosed(t, db, store, upload.UploadID, models.UploadAborted)
+}
+
+// A file sent whole after its multipart upload was opened must not leave that
+// multipart upload open once the pack is saved. Cancelling after the save
+// keeps the pack and reports it.
+func TestCustomPack_FinaliseClosesUnusedMultipart(t *testing.T) {
+	h, db, store := newChunkedHandler(t)
+	u := seedUser(t, db, "pack-mixed@example.com")
+	seedLibraryAndSwitch(t, h, u)
+	r := setupRouter(h, u)
+	data := []byte("whole file")
+	pack := openTestPack(t, r, packInput{Name: "Mixed", Files: []packInputFile{{Path: "file.bin", Size: int64(len(data))}}})
+	w := performRequest(r, http.MethodPost, pack.file(0)+"/multipart", map[string]string{"sha256": hexSum(data)})
+	requireStatus(t, w, http.StatusOK)
+	upload := jsonResponse[uploadSessionResponse](t, w)
+	requireStatus(t, putChunk(r, chunkPath(upload.UploadID, 0), data[:testChunkBytes]), http.StatusOK)
+	requireStatus(t, putChunk(r, pack.file(0), data), http.StatusNoContent)
+
+	saved := commitTestPack(t, r, pack)
+	assertUploadClosed(t, db, store, upload.UploadID, models.UploadAborted)
+
+	late := performRequest(r, http.MethodDelete, pack.route(), nil)
+	requireStatus(t, late, http.StatusOK)
+	if got := jsonResponse[packResult](t, late); got != saved {
+		t.Fatalf("cancel after save: got %+v, want %+v", got, saved)
+	}
+}

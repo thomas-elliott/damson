@@ -22,6 +22,7 @@ import (
 	"github.com/thomas-elliott/damson/internal/preview"
 	"github.com/thomas-elliott/damson/internal/storage"
 	"github.com/thomas-elliott/damson/internal/tags"
+	"github.com/thomas-elliott/damson/internal/uploads"
 )
 
 // PackFileRoute streams a single manifest file with its own body cap.
@@ -288,7 +289,12 @@ func (h *Handler) putPackFile(c *gin.Context) {
 	if _, _, ok := h.uploadContext(c); !ok {
 		return
 	}
-	err := h.withPackFile(c, func(tx *gorm.DB, s models.PackSession, f *models.PackFile) error {
+	var (
+		pack models.PackSession
+		file models.PackFile
+	)
+	err := h.withPackFile(c, func(_ *gorm.DB, s models.PackSession, f *models.PackFile) error {
+		pack, file = s, *f
 		if f.ObjectKey != "" {
 			return nil
 		}
@@ -298,17 +304,11 @@ func (h *Handler) putPackFile(c *gin.Context) {
 		if c.Request.ContentLength >= 0 && c.Request.ContentLength != f.SizeBytes {
 			return errBadRequestf("file %q must contain %d bytes", f.RelativePath, f.SizeBytes)
 		}
-		body := http.MaxBytesReader(c.Writer, c.Request.Body, f.SizeBytes)
-		key, size, err := h.storage.Put(c.Request.Context(), storage.Blobs, body, packObjectMeta(s, f))
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) || (err == nil && size != f.SizeBytes) {
-			return errBadRequestf("file %q must contain %d bytes", f.RelativePath, f.SizeBytes)
-		}
-		if err != nil {
-			return err
-		}
-		return tx.Model(f).Update("object_key", key).Error
+		return nil
 	})
+	if err == nil && !c.IsAborted() && file.ObjectKey == "" {
+		err = h.storePackFile(c, pack, &file)
+	}
 	if err != nil {
 		respondPackError(c, err)
 		return
@@ -316,6 +316,24 @@ func (h *Handler) putPackFile(c *gin.Context) {
 	if !c.IsAborted() {
 		c.Status(http.StatusNoContent)
 	}
+}
+
+func (h *Handler) storePackFile(c *gin.Context, s models.PackSession, f *models.PackFile) error {
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, f.SizeBytes)
+	key, size, err := h.storage.Put(c.Request.Context(), storage.Blobs, body, packObjectMeta(s, f))
+	var limit *http.MaxBytesError
+	if errors.As(err, &limit) || (err == nil && size != f.SizeBytes) {
+		return errBadRequestf("file %q must contain %d bytes", f.RelativePath, f.SizeBytes)
+	}
+	if err != nil {
+		return err
+	}
+	return h.withPackFile(c, func(tx *gorm.DB, _ models.PackSession, current *models.PackFile) error {
+		if current.ObjectKey != "" {
+			return nil
+		}
+		return tx.Model(current).Update("object_key", key).Error
+	})
 }
 
 func packObjectMeta(s models.PackSession, f *models.PackFile) storage.ObjectMeta {
@@ -362,6 +380,9 @@ func (h *Handler) postPackFinalise(c *gin.Context) {
 		}
 		result, err = h.commitPack(tx, s, retained, staged)
 		if err != nil {
+			return err
+		}
+		if err := uploads.CloseChildren(c.Request.Context(), tx, h.storage, s, models.UploadAborted); err != nil {
 			return err
 		}
 		return tx.Model(&s).Updates(map[string]any{

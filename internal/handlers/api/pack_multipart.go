@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -180,10 +182,15 @@ func (h *Handler) deletePackSession(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	var saved *packResult
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		s, err := loadPack(tx, id, lib.ID, user.ID, "UPDATE")
 		if err != nil {
 			return err
+		}
+		if s.Status == models.UploadCompleted {
+			saved = &packResult{AssetID: *s.AssetID, VersionID: *s.VersionID}
+			return nil
 		}
 		if s.Status != models.UploadOpen {
 			return nil
@@ -194,5 +201,34 @@ func (h *Handler) deletePackSession(c *gin.Context) {
 		respondPackError(c, err)
 		return
 	}
+	if saved != nil {
+		c.JSON(http.StatusOK, saved)
+		return
+	}
 	c.Status(http.StatusNoContent)
+}
+
+func packClosed(err error) bool {
+	return errors.Is(err, errConflict) || errors.Is(err, errPackExpired)
+}
+
+func (h *Handler) closedPackUpload(ctx context.Context, upload *models.UploadSession) error {
+	current := *upload
+	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return lockPackUpload(tx, &current) })
+	if !packClosed(err) {
+		return nil
+	}
+	h.abortClosedPackPart(ctx, upload)
+	return err
+}
+
+func (h *Handler) abortClosedPackPart(ctx context.Context, upload *models.UploadSession) {
+	ctx = context.WithoutCancel(ctx)
+	up, err := h.storage.ResumeMultipart(ctx, storage.Blobs, upload.Sha256, upload.BackendUploadID)
+	if err == nil {
+		err = up.Abort(ctx)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("could not abort multipart of closed pack", "upload_id", upload.ID, "err", err)
+	}
 }

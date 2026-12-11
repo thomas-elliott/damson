@@ -238,13 +238,7 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 	}
 	db := h.db.WithContext(c.Request.Context())
 	if session.PackFileID != nil {
-		db = db.Begin()
-		if db.Error != nil {
-			respond500(c, db.Error)
-			return
-		}
-		defer db.Rollback()
-		if err := lockPackUpload(db, session); err != nil {
+		if err := db.Transaction(func(tx *gorm.DB) error { return lockPackUpload(tx, session) }); err != nil {
 			respondPackError(c, err)
 			return
 		}
@@ -293,6 +287,12 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, expected)
 	etag, err := up.UploadPart(ctx, index+1, expected, io.TeeReader(body, running))
+	if err != nil && session.PackFileID != nil {
+		if closed := h.closedPackUpload(ctx, session); closed != nil {
+			respondPackError(c, closed)
+			return
+		}
+	}
 	if err != nil {
 		slog.Warn("upload chunk failed",
 			"err", err, "upload_id", session.ID, "library_id", session.LibraryID,
@@ -322,30 +322,47 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 
 	// Conditional on next_chunk: two requests racing the same index must not
 	// both advance the running hash. The loser gets 409 and re-reads the state.
-	res := db.Model(&models.UploadSession{}).
-		Where("id = ? AND status = ? AND next_chunk = ?", session.ID, models.UploadOpen, index).
-		Updates(map[string]any{
-			"received_bytes": session.ReceivedBytes + expected,
-			"next_chunk":     index + 1,
-			"hash_state":     state,
-			"parts_json":     parts,
-			"updated_at":     time.Now().UTC(),
-		})
-	if res.Error != nil {
-		respond500(c, res.Error)
-		return
+	advance := func(tx *gorm.DB) (bool, error) {
+		res := tx.Model(&models.UploadSession{}).
+			Where("id = ? AND status = ? AND next_chunk = ?", session.ID, models.UploadOpen, index).
+			Updates(map[string]any{
+				"received_bytes": session.ReceivedBytes + expected,
+				"next_chunk":     index + 1,
+				"hash_state":     state,
+				"parts_json":     parts,
+				"updated_at":     time.Now().UTC(),
+			})
+		return res.RowsAffected > 0, res.Error
 	}
-	if res.RowsAffected == 0 {
-		respond409(c, fmt.Sprintf("chunk %d was already accepted by another request", index))
-		return
-	}
-
+	var advanced bool
 	if session.PackFileID != nil {
-		if err := db.Commit().Error; err != nil {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			current := *session
+			if err := lockPackUpload(tx, &current); err != nil {
+				return err
+			}
+			advanced, err = advance(tx)
+			return err
+		})
+		if packClosed(err) {
+			h.abortClosedPackPart(ctx, session)
+		}
+		if err != nil {
+			respondPackError(c, err)
+			return
+		}
+	} else {
+		advanced, err = advance(db)
+		if err != nil {
 			respond500(c, err)
 			return
 		}
 	}
+	if !advanced {
+		respond409(c, fmt.Sprintf("chunk %d was already accepted by another request", index))
+		return
+	}
+
 	session.ReceivedBytes += expected
 	session.NextChunk = index + 1
 	c.JSON(http.StatusOK, sessionResponse(session))

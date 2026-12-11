@@ -244,8 +244,12 @@ the browser uses the resumable upload transport. The same notification queue hol
 both kinds of import and limits transfers to three per tab.
 
 Pack sessions belong to the initiating member and library. A verified manifest entry
-keeps its blob live until the pack is saved, cancelled or expires. Finalisation commits
-the version, files, tags and processing job together and saves the result for retries.
+keeps its blob live until the pack is saved, cancelled or expires. A file transfer holds
+no transaction: the handler checks the pack is open, streams the bytes, then records the
+key only if the pack is still open, aborting a multipart part that lands after a cancel.
+Finalisation commits the version, files, tags and processing job together, closes any
+multipart upload the client left open, and saves the result for retries. Cancelling a
+pack that was already saved leaves it saved and returns its result.
 Edits copy the retained file and preview references to a new version. If the current
 version has changed, the member reviews the draft against the latest version.
 
