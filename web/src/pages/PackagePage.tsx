@@ -27,7 +27,11 @@ export function PackagePage() {
   const { data: asset, loading, error, failed, reload } = useAssetDetail(assetId);
   const nav = usePackageNav(assetId, search, !!me?.current_library);
 
-  const query = search.toString();
+  const version = Number(search.get("version"));
+  const initialVersionId = Number.isSafeInteger(version) && version > 0 ? version : undefined;
+  const librarySearch = new URLSearchParams(search);
+  librarySearch.delete("version");
+  const query = librarySearch.toString();
   const toLibrary = useCallback(
     () => navigate(`/library/${assetId}${query ? `?${query}` : ""}`),
     [navigate, assetId, query],
@@ -35,7 +39,9 @@ export function PackagePage() {
   const toNeighbour = useCallback(
     (n: Neighbour | null) => {
       if (!n) return;
-      const q = withPage(search, n.page).toString();
+      const destination = withPage(search, n.page);
+      destination.delete("version");
+      const q = destination.toString();
       navigate(`/library/${n.id}/package${q ? `?${q}` : ""}`);
     },
     [navigate, search],
@@ -93,8 +99,9 @@ export function PackagePage() {
                   className="h-[85dvh] shrink-0 border-t border-border lg:h-auto lg:min-w-0 lg:flex-1 lg:border-t-0"
                 >
                   <FileBrowser
-                    key={asset.id}
+                    key={`${asset.id}:${initialVersionId ?? "current"}`}
                     assetId={asset.id}
+                    initialVersionId={initialVersionId}
                     onExit={toLibrary}
                     onStepPackage={step}
                   />

@@ -8,12 +8,16 @@ import { NotificationProvider, useNotifications } from "./NotificationProvider";
 
 const uploadFileMock = vi.fn();
 const fetchMaybeJsonMock = vi.fn();
+const fetchJsonMock = vi.fn();
+const uploadPackFileMock = vi.fn();
 vi.mock("@/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api")>();
   return {
     ...actual,
     uploadFile: (...args: unknown[]) => uploadFileMock(...args),
     fetchMaybeJson: (...args: unknown[]) => fetchMaybeJsonMock(...args),
+    fetchJson: (...args: unknown[]) => fetchJsonMock(...args),
+    uploadPackFile: (...args: unknown[]) => uploadPackFileMock(...args),
   };
 });
 
@@ -125,6 +129,42 @@ describe("NotificationProvider", () => {
     await waitFor(() => expect(result.current.uploads).toHaveLength(0));
 
     expect(result.current.notifications).toHaveLength(0);
+  });
+
+  it("tells the user when a pack cancelled during finalise was saved anyway", async () => {
+    fetchJsonMock.mockImplementation((url: string, init?: RequestInit) =>
+      url === "/api/pack-sessions"
+        ? Promise.resolve({ id: 1, file_ids: [11] })
+        : new Promise((_, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new UploadAbortedError())),
+          ),
+    );
+    uploadPackFileMock.mockResolvedValue(undefined);
+    fetchMaybeJsonMock.mockResolvedValue({ asset_id: 9, asset_version_id: 4 });
+    const { result } = render();
+
+    let id = "";
+    act(() => {
+      id = result.current.startPackUpload({
+        name: "Props",
+        files: [{ file: new File(["x"], "a.txt"), relativePath: "a.txt" }],
+      });
+    });
+    await waitFor(() =>
+      expect(fetchJsonMock).toHaveBeenCalledWith(
+        "/api/pack-sessions/1/finalise",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    act(() => result.current.cancelUpload(id));
+
+    await waitFor(() => expect(result.current.notifications).toHaveLength(1));
+    expect(result.current.uploads).toHaveLength(0);
+    expect(result.current.notifications[0]).toMatchObject({
+      tone: "success",
+      title: "Uploaded Props",
+      href: "/library/9/package",
+    });
   });
 
   it("turns a failed upload into an error notification", async () => {

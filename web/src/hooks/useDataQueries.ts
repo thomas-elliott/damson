@@ -393,6 +393,21 @@ export function useAssetDetail(id: number | null) {
   };
 }
 
+export function useVersionFiles(assetId: number, versionId: number | null) {
+  const q = useQuery({
+    queryKey: queryKeys.versionFiles(assetId, versionId),
+    queryFn: () => fetchJson<AssetFileView[]>(`/api/assets/${assetId}/versions/${versionId}/files`),
+    enabled: versionId != null,
+  });
+  return {
+    data: q.data,
+    loading: q.isPending,
+    error: q.error,
+    failed: failedToLoad(q),
+    reload: q.refetch,
+  };
+}
+
 // -- /api/tags --------------------------------------------------------------
 
 export interface TagView {

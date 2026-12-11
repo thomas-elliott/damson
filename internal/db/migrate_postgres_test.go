@@ -61,6 +61,7 @@ func TestMigrate_AdvisoryLockContention(t *testing.T) {
 		"asset_imports", "project_asset_pins", "projects", "collection_assets",
 		"collections", "library_settings", "library_memberships", "libraries",
 		"licences", "assets", "users", "server_settings",
+		"pack_download_tickets", "upload_sessions", "pack_files", "pack_sessions",
 	} {
 		if err := a.Exec(`DROP TABLE IF EXISTS ` + table + ` CASCADE`).Error; err != nil {
 			t.Fatalf("drop %s: %v", table, err)

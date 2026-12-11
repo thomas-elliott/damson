@@ -197,7 +197,7 @@ Errors go through the `respondNNN` helpers in `helpers.go`. Inside a transaction
 
 ## Import pipeline
 
-Bytes arrive by one of two transports, which share `import_create.go`:
+Ordinary imports use one of two transports, which share `import_create.go`:
 
 - A one-shot upload is a streamed multipart `POST /api/imports`. Text fields must come before the
   `file` part.
@@ -230,6 +230,33 @@ after that point keeps a version that can still be current.
 
 In the SPA, the upload queue is in the notification centre (`components/notifications/`). It is
 mounted above `<Routes>` so that uploads survive navigation.
+
+### Custom packs
+
+A custom pack keeps its files directly under `blobs/`. Its saved versions have
+`package_kind = 'custom'` and no original archive. The Library groups two or more loose
+files by default. Selecting Upload separately uses the ordinary import flow, as do the
+archives in a mixed drop.
+
+The browser opens a pack session with a manifest before sending file bytes. Each entry
+records its relative path and size. Small files stream in one request. From 256 MiB,
+the browser uses the resumable upload transport. The same notification queue holds
+both kinds of import and limits transfers to three per tab.
+
+Pack sessions belong to the initiating member and library. A verified manifest entry
+keeps its blob live until the pack is saved, cancelled or expires. A file transfer holds
+no transaction: the handler checks the pack is open, streams the bytes, then records the
+key only if the pack is still open, aborting a multipart part that lands after a cancel.
+Finalisation commits the version, files, tags and processing job together, closes any
+multipart upload the client left open, and saves the result for retries. Cancelling a
+pack that was already saved leaves it saved and returns its result.
+Edits copy the retained file and preview references to a new version. If the current
+version has changed, the member reviews the draft against the latest version.
+
+Download pack streams a fresh ZIP of the selected saved version. An authenticated request
+issues a short-lived, single-use download ticket via an HttpOnly cookie. This lets the
+browser save the ZIP directly to disk. The download checks library membership before
+reading any files.
 
 ### Traps
 

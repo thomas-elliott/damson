@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, FolderTree, Package } from "lucide-react";
+import { useDropzone } from "react-dropzone";
+import { Check, Download, FolderTree, Package } from "lucide-react";
 
 import {
   buildFileTree,
+  Button,
+  DropOverlay,
+  ErrorState,
+  Toolbar,
   cn,
   countFiles,
   FileBrowserList,
@@ -25,11 +30,22 @@ import {
   type FolderNode,
   typeCounts,
 } from "@/design-system";
-import { useAssetDetail } from "@/hooks/useDataQueries";
+import { useNotifications } from "@/components/notifications/NotificationProvider";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/design-system/primitives";
+import { isArchiveFile, packFile, packPathConflict, type PackFile } from "@/lib/packFiles";
+import { downloadPack } from "@/lib/packUpload";
+import { useAssetDetail, useVersionFiles, type AssetFileView } from "@/hooks/useDataQueries";
 import { useCreateSubsetVersion, useRequeueFilePreview } from "@/hooks/useMutations";
 import { useKeyboardShortcuts, type KeyBinding } from "@/hooks/useKeyboardShortcuts";
 import { useSavedFlash } from "@/hooks/useSavedFlash";
 
+import { PackEditList } from "./PackEditList";
 import { FilePreviewPane } from "./FilePreviewPane";
 import { downloadFile, useFileThumbUrl } from "./useFileObjectUrl";
 
@@ -45,16 +61,37 @@ const RESULTS_CAP = 300;
  */
 export function FileBrowser({
   assetId,
+  initialVersionId,
   onExit,
   onStepPackage,
 }: {
   assetId: number;
-  /** Escape at the top of the pack, with nothing open, leaves the browser. */
+  initialVersionId?: number;
+  /** Escape at the top of the pack, with nothing open and no edit in progress, leaves the browser. */
   onExit?: () => void;
-  /** The arrow keys step to the previous or next package while no file is open. */
+  /** The arrow keys step to the previous or next package while no file is open and no edit is in progress. */
   onStepPackage?: (delta: -1 | 1) => void;
 }) {
-  const { data: asset, loading } = useAssetDetail(assetId);
+  const { data: asset, loading, reload } = useAssetDetail(assetId);
+  const { startPackUpload, cancelUpload, notify } = useNotifications();
+  const [versionId, setVersionId] = useState<number | null>(initialVersionId ?? null);
+  const historical = versionId != null && versionId !== asset?.current_version_id;
+  const versionFiles = useVersionFiles(assetId, historical ? versionId : null);
+  const activeVersion = asset?.versions.find(
+    (v) => v.id === (versionId ?? asset?.current_version_id),
+  );
+  const customPack = asset?.versions.some((v) => v.package_kind === "custom");
+  const [draft, setDraft] = useState<{
+    base: number;
+    files: AssetFileView[];
+    additions: PackFile[];
+    removals: Set<number>;
+  } | null>(null);
+  const [uploadId, setUploadId] = useState<string>();
+  const [editError, setEditError] = useState<string>();
+  const [downloading, setDownloading] = useState(false);
+  const savedFiles = draft?.files ?? (historical ? versionFiles.data : asset?.files);
+  const additions = draft?.additions;
 
   // Null until the user navigates: the tree's lone-root path stands in.
   const [chosenPath, setPath] = useState<string[] | null>(null);
@@ -65,10 +102,21 @@ export function FileBrowser({
   const [openKey, setOpenKey] = useState<string | undefined>();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
 
-  const tree = useMemo(
+  const addedNodes = useMemo(
     () =>
-      buildFileTree(
-        (asset?.files ?? []).map((f) => ({
+      (additions ?? []).map((entry, index) => ({
+        id: -index - 1,
+        relative_path: entry.relativePath,
+        size_bytes: entry.file.size,
+        detected_type: entry.file.type,
+      })),
+    [additions],
+  );
+  const tree = useMemo(() => {
+    const existingPaths = new Set(savedFiles?.map((file) => file.relative_path));
+    return buildFileTree(
+      (savedFiles ?? [])
+        .map((f) => ({
           id: f.id,
           relative_path: f.relative_path,
           size_bytes: f.size_bytes,
@@ -77,10 +125,20 @@ export function FileBrowser({
           preview_object_key: f.preview_object_key,
           preview_status: f.preview_status,
           preview_error: f.preview_error,
-        })),
-      ),
-    [asset?.files],
-  );
+        }))
+        .concat(
+          addedNodes
+            .filter((node) => !existingPaths.has(node.relative_path))
+            .map((node) => ({
+              ...node,
+              object_key: "",
+              preview_object_key: undefined,
+              preview_status: undefined,
+              preview_error: undefined,
+            })),
+        ),
+    );
+  }, [savedFiles, addedNodes]);
   const path = useMemo(() => chosenPath ?? loneRootPath(tree), [chosenPath, tree]);
   const allFiles = useMemo(() => flattenFiles(tree), [tree]);
   const counts = useMemo(() => typeCounts(tree), [tree]);
@@ -91,6 +149,39 @@ export function FileBrowser({
   }, [allFiles]);
 
   const resultsMode = query.trim() !== "" || types.size > 0;
+  const targetFolder = resultsMode ? [] : path;
+  const {
+    getRootProps,
+    getInputProps,
+    isDragActive,
+    open: openAddFiles,
+  } = useDropzone({
+    noClick: true,
+    noKeyboard: true,
+    disabled: !draft || !!uploadId,
+    onDrop(files) {
+      if (!draft || uploadId) return;
+      const newFiles = files
+        .filter((file) => !isArchiveFile(file))
+        .map((file) => packFile(file, targetFolder));
+      setDraft({ ...draft, additions: [...draft.additions, ...newFiles] });
+      setEditError(
+        newFiles.length !== files.length ? "Archives have to be uploaded separately." : undefined,
+      );
+    },
+  });
+  const conflict = useMemo(
+    () =>
+      draft
+        ? packPathConflict([
+            ...draft.files
+              .filter((file) => !draft.removals.has(file.id))
+              .map((file) => file.relative_path),
+            ...draft.additions.map((file) => file.relativePath),
+          ])
+        : undefined,
+    [draft],
+  );
 
   // The ordered files for the current view — drives the grid/list and the
   // detail-panel prev/next stepping.
@@ -116,7 +207,16 @@ export function FileBrowser({
     };
   }, [resultsMode, query, types, allFiles, tree, path]);
 
-  const openFile = openKey ? byKey.get(openKey) : undefined;
+  const replacements = useMemo(() => {
+    if (!addedNodes.length) return [];
+    const listed = new Set(listingFiles.map((file) => pathKey(file.dir, file.name)));
+    return addedNodes.flatMap((node) => {
+      const existing = byKey.get(node.relative_path);
+      if (!existing || existing.id === node.id || !listed.has(node.relative_path)) return [];
+      return [{ ...existing, id: node.id, size: node.size_bytes }];
+    });
+  }, [addedNodes, byKey, listingFiles]);
+  const openFile = !draft && openKey ? byKey.get(openKey) : undefined;
   const openIndex = openFile
     ? listingFiles.findIndex((f) => pathKey(f.dir, f.name) === openKey)
     : -1;
@@ -164,7 +264,7 @@ export function FileBrowser({
   };
 
   const createSubset = () => {
-    if (!asset?.current_version_id) return;
+    if (!asset?.current_version_id || historical) return;
     const fileIds = [...selected]
       .map((key) => byKey.get(key)?.id)
       .filter((id): id is number => id != null);
@@ -178,6 +278,75 @@ export function FileBrowser({
         },
       },
     );
+  };
+
+  const resetSelection = () => {
+    setSelected(new Set());
+    setOpenKey(undefined);
+  };
+  const startEdit = () => {
+    if (!asset?.current_version_id) return;
+    resetSelection();
+    setEditError(undefined);
+    setDraft({
+      base: asset.current_version_id,
+      files: asset.files,
+      additions: [],
+      removals: new Set(),
+    });
+  };
+  const cancelEdit = () => {
+    setDraft(null);
+    setEditError(undefined);
+    resetSelection();
+  };
+  const removeSelected = () => {
+    if (!draft) return;
+    const removals = new Set(draft.removals);
+    for (const key of selected) {
+      const id = byKey.get(key)?.id;
+      if (id && id > 0) removals.add(id);
+    }
+    setDraft({ ...draft, removals });
+    setSelected(new Set());
+  };
+  const save = () => {
+    if (!asset || !draft || uploadId || conflict) return;
+    setEditError(undefined);
+    setUploadId(
+      startPackUpload({
+        name: asset.name,
+        files: draft.additions,
+        edit: { assetId, baseVersionId: draft.base, removeIds: [...draft.removals] },
+        onSaved: () => {
+          setVersionId(null);
+          setUploadId(undefined);
+          cancelEdit();
+        },
+        onClosed: (error) => {
+          setUploadId(undefined);
+          if (error) {
+            setEditError(error.message);
+            void reload();
+          }
+        },
+      }),
+    );
+  };
+  const download = async () => {
+    if (!activeVersion) return;
+    setDownloading(true);
+    try {
+      await downloadPack(assetId, activeVersion.id);
+    } catch (err) {
+      notify({
+        tone: "error",
+        title: "Could not download pack",
+        message: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setDownloading(false);
+    }
   };
 
   // ---- Keyboard: Esc steps up the hierarchy; arrows step open files -----
@@ -200,8 +369,8 @@ export function FileBrowser({
       path,
       step,
       clearResults,
-      onExit,
-      onStepPackage,
+      onExit: draft ? undefined : onExit,
+      onStepPackage: draft ? undefined : onStepPackage,
     };
   });
   const bindings = useMemo<KeyBinding[]>(
@@ -335,8 +504,155 @@ export function FileBrowser({
           onToggleType={toggleType}
         />
 
-        <div className="min-h-0 flex-1 overflow-auto p-3.5">
-          {folders.length === 0 && listingFiles.length === 0 ? (
+        {customPack && (
+          <Toolbar className="flex-wrap gap-2">
+            <Select
+              disabled={!!draft}
+              value={String(activeVersion?.id ?? "")}
+              onValueChange={(value) => {
+                setVersionId(Number(value) === asset.current_version_id ? null : Number(value));
+                setPath(null);
+                resetSelection();
+              }}
+            >
+              <SelectTrigger aria-label="Pack version" className="min-w-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {asset.versions.map((version, index) => (
+                  <SelectItem key={version.id} value={String(version.id)}>
+                    {version.version_label ||
+                      version.store_version ||
+                      `Version ${asset.versions.length - index}`}
+                    {version.is_current ? " (current)" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!draft && activeVersion?.package_kind === "custom" && (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<Download size={14} />}
+                  disabled={downloading}
+                  onClick={() => void download()}
+                >
+                  Download pack
+                </Button>
+                {!historical && (
+                  <Button size="sm" variant="secondary" onClick={startEdit}>
+                    Edit files
+                  </Button>
+                )}
+              </>
+            )}
+          </Toolbar>
+        )}
+        {draft && (
+          <div className="space-y-2 border-b border-border px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" disabled={!!uploadId} onClick={openAddFiles}>
+                Add files
+              </Button>
+              <span className="text-label text-muted-foreground">
+                Destination {targetFolder.join("/") || "Pack root"}
+              </span>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={!selected.size || !!uploadId}
+                onClick={removeSelected}
+              >
+                Remove selected
+              </Button>
+            </div>
+            <p className="text-label text-muted-foreground" role="status">
+              {draft.additions.length} to add · {draft.removals.size} to remove
+            </p>
+            {(editError || conflict) && (
+              <p className="break-words text-ui text-destructive" role="alert">
+                {conflict
+                  ? `File path conflicts with ${conflict}. Remove the existing file or discard the addition.`
+                  : editError}
+              </p>
+            )}
+            {draft.base !== asset.current_version_id && asset.current_version_id != null && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setDraft({
+                    ...draft,
+                    base: asset.current_version_id!,
+                    files: asset.files,
+                    removals: new Set(),
+                  });
+                  setEditError("Review the latest files and select any removals again.");
+                  resetSelection();
+                }}
+                disabled={!!uploadId}
+              >
+                Review latest version
+              </Button>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {uploadId ? (
+                <Button size="sm" variant="ghost" onClick={() => cancelUpload(uploadId)}>
+                  Cancel upload
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={cancelEdit}>
+                  Cancel
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={
+                  !!uploadId ||
+                  !!conflict ||
+                  draft.base !== asset.current_version_id ||
+                  (!draft.additions.length && !draft.removals.size) ||
+                  draft.files.length - draft.removals.size + draft.additions.length < 1
+                }
+                onClick={save}
+              >
+                {uploadId ? "Saving…" : "Save as new version"}
+              </Button>
+            </div>
+          </div>
+        )}
+        <div {...getRootProps({ className: "relative min-h-0 flex-1 overflow-auto p-3.5" })}>
+          {draft && <input {...getInputProps()} />}
+          {draft && <DropOverlay active={isDragActive} />}
+          {historical && versionFiles.failed ? (
+            <ErrorState title="Couldn't load version files" onRetry={versionFiles.reload} />
+          ) : historical && versionFiles.loading ? (
+            <LoadingState />
+          ) : draft ? (
+            <PackEditList
+              folders={folders}
+              files={[...listingFiles, ...replacements]}
+              selected={selected}
+              removals={draft.removals}
+              disabled={!!uploadId}
+              onOpenFolder={(name) => navigate([...path, name])}
+              onSelect={toggleSelect}
+              onUndo={(id) =>
+                setDraft({
+                  ...draft,
+                  removals: new Set([...draft.removals].filter((item) => item !== id)),
+                })
+              }
+              onDiscard={(id) =>
+                setDraft({
+                  ...draft,
+                  additions: draft.additions.filter((_, index) => -index - 1 !== id),
+                })
+              }
+            />
+          ) : folders.length === 0 && listingFiles.length === 0 ? (
             <div className="grid h-full place-items-center text-center">
               <div>
                 <div className="text-ui text-muted-foreground">
@@ -398,11 +714,13 @@ export function FileBrowser({
           )}
         </div>
 
-        <FileSelectionBar
-          count={selected.size}
-          onClear={() => setSelected(new Set())}
-          onCreateSubset={createSubset}
-        />
+        {!draft && !historical && (
+          <FileSelectionBar
+            count={selected.size}
+            onClear={() => setSelected(new Set())}
+            onCreateSubset={createSubset}
+          />
+        )}
 
         {saved && (
           <div className="absolute bottom-4 left-1/2 z-selbar flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-popover px-3.5 py-1.5 text-ui text-foreground shadow-lg">

@@ -104,7 +104,8 @@ func (m *s3Multipart) Abort(ctx context.Context) error {
 		Key:      &m.key,
 		UploadId: &m.uploadID,
 	})
-	if err != nil {
+	var missing *types.NoSuchUpload
+	if err != nil && !errors.As(err, &missing) {
 		return m.s.wrapS3("multipart-abort", m.key, err)
 	}
 	return nil

@@ -60,3 +60,35 @@ func TestResumeInFlight_ResumesEachImportOnceForItsOwnVersion(t *testing.T) {
 		t.Fatalf("pipeline loaded version %d, want the import's own %d", jc.version.ID, imported.ID)
 	}
 }
+
+// A custom pack has no original, so a restart re-enqueues its import rather
+// than failing it.
+func TestResumeInFlight_ResumesCustomPackWithoutOriginal(t *testing.T) {
+	db := enrichTestDB(t)
+	asset := seedEnrichAsset(t, db, "Pack", false)
+
+	version := models.AssetVersion{AssetID: asset.ID, ImportDate: time.Now(), PackageKind: models.PackageKindCustom}
+	if err := db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	imp := models.AssetImport{AssetID: asset.ID, AssetVersionID: &version.ID, Stage: StageDetecting}
+	if err := db.Create(&imp).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	enq := &recordingEnqueuer{}
+	n, err := ResumeInFlight(context.Background(), db, enq)
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if n != 1 || len(enq.jobs) != 1 || enq.jobs[0].ImportID != imp.ID {
+		t.Fatalf("resumed %d (%v), want import %d once", n, enq.jobs, imp.ID)
+	}
+	var after models.AssetImport
+	if err := db.First(&after, imp.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Stage == StageFailed {
+		t.Fatalf("custom pack import was marked failed: %q", after.Error)
+	}
+}

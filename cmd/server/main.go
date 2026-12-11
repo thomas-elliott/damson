@@ -323,7 +323,7 @@ func newRouter(cspOrigin string, trustedProxies []string) (*gin.Engine, error) {
 	r.Use(requestLogger())
 	r.Use(gin.CustomRecovery(recoveryHandler))
 	r.Use(securityHeaders(cspOrigin))
-	r.Use(jsonBodyCap(maxJSONBodyBytes, "/api"+api.UploadChunkRoute))
+	r.Use(jsonBodyCap(maxJSONBodyBytes, "/api"+api.UploadChunkRoute, "/api"+api.PackFileRoute))
 	return r, nil
 }
 

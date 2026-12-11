@@ -46,7 +46,10 @@ sign-out, project pins (finding an asset past the first page or by its exact nam
 matches, choosing a version, changing a pinned version and its audit row, the unpin confirm, the
 asset link), collection add/remove and paging, search, sysadmin gating of the audit page, paging
 both audit pages (reload, back/forward, reset on search and scope, a search reaching a later page),
-and library settings surviving a reload.
+and library settings surviving a reload. The custom pack flow covers mixed drops, tag
+selection, cancelling or uploading separately, editing, opening a project-pinned version and
+downloading ZIPs of both saved versions. A mixed-size pack test checks the shared transfer limit
+and resumes a 256 MiB file after a failed chunk and navigation to Projects.
 
 Not covered:
 
@@ -57,14 +60,12 @@ Not covered:
 - Accessibility is checked only by the story suite (`just test stories`, axe at
   `a11y.test = "error"`), which `just check` and CI run but `just test` does not.
 - Visual regression has no owner.
-- Chunked uploads, below.
+- Ordinary chunked uploads, below.
 
-### Deliberately not covered: chunked uploads
+### Ordinary chunked uploads
 
-The resumable transport (`docs/architecture.md` section 8.0) has no Playwright flow, by decision.
-Triggering it needs a file at or above `CHUNKED_UPLOAD_THRESHOLD` (`web/src/lib/chunkedUpload.ts`).
-Generating one per run costs more than the suite's runtime budget, and lowering the threshold for
-tests would ship a test-only path through the logic the test is meant to prove.
+The custom pack flow exercises the resumable transport in Playwright. The standalone archive
+and CLI paths share that transport and have their own unit and integration checks.
 
 What covers it instead:
 
@@ -73,12 +74,10 @@ What covers it instead:
   no retry on a rejected chunk, abort.
 - `internal/handlers/api/uploads_test.go` — the server half against real Postgres and storage, with
   the chunk size injected small so a few bytes exercise the multi-chunk path.
+- `internal/handlers/api/packs_test.go` — verified pack files stay staged until finalisation, retries
+  resume at the first missing chunk, and cancelling or expiring a session releases staged bytes.
 - `internal/storage/multipart_test.go` — one contract run against both storage backends.
 - `cmd/dmsn/chunked_test.go` — the CLI half against a fake session server.
-
-Still unproven in a browser: the Web Worker hashing path (the unit test stubs the worker), and
-`Blob`-body streaming under a real network stack. Both are worth a manual pass against a real large
-file before trusting a release.
 
 ## Traps
 

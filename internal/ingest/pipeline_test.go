@@ -194,3 +194,39 @@ func TestRun_CorruptArchiveFailsTheImport(t *testing.T) {
 		t.Error("import not marked failed")
 	}
 }
+
+// A custom pack's licence is optional: an unreadable licence file must not
+// stop the import reaching done.
+func TestRun_UnreadablePackLicenceStillCompletes(t *testing.T) {
+	db := enrichTestDB(t)
+	store, err := storage.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset := seedEnrichAsset(t, db, "Pack", false)
+	v := models.AssetVersion{AssetID: asset.ID, PackageKind: models.PackageKindCustom}
+	if err := db.Create(&v).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(asset).Update("current_version_id", v.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AssetFile{AssetVersionID: v.ID, RelativePath: "LICENSE", ObjectKey: "missing", SizeBytes: 10}).Error; err != nil {
+		t.Fatal(err)
+	}
+	imp := models.AssetImport{AssetID: asset.ID, AssetVersionID: &v.ID, Stage: StageUploaded}
+	if err := db.Create(&imp).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Run(context.Background(), Deps{DB: db, Storage: store}, Job{ImportID: imp.ID}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	var after models.AssetImport
+	if err := db.First(&after, imp.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Stage != StageDone {
+		t.Fatalf("stage = %q (%q), want done", after.Stage, after.Error)
+	}
+}

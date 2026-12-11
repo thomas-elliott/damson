@@ -216,3 +216,38 @@ func TestGetImports_PagesTiedTimestampsOnce(t *testing.T) {
 		t.Fatalf("saw %d distinct imports across pages, want %d", len(seen), n)
 	}
 }
+
+// A custom pack has no original: retrying its import re-runs the pipeline
+// without borrowing one of its files as the original.
+func TestPostImportRetry_CustomPackKeepsNoOriginal(t *testing.T) {
+	h, db := newTestHandler(t)
+	u := seedUser(t, db, "librarian@example.com")
+	lib := seedLibraryAndSwitch(t, h, u)
+
+	asset := models.Asset{LibraryID: lib.ID, Name: "Pack", NeedsReview: true}
+	if err := db.Create(&asset).Error; err != nil {
+		t.Fatal(err)
+	}
+	version := models.AssetVersion{AssetID: asset.ID, PackageKind: models.PackageKindCustom, ImportDate: time.Now().UTC()}
+	if err := db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AssetFile{AssetVersionID: version.ID, RelativePath: "a.png", ObjectKey: "blob-a", SizeBytes: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	imp := models.AssetImport{AssetID: asset.ID, AssetVersionID: &version.ID, Stage: "failed", Error: "x", UpdatedAt: time.Now().UTC()}
+	if err := db.Create(&imp).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := setupRouter(h, u)
+	w := performRequest(r, http.MethodPost, "/api/imports/"+itoa(imp.ID)+"/retry", nil)
+	requireStatus(t, w, http.StatusAccepted)
+	var after models.AssetVersion
+	if err := db.First(&after, version.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.OriginalPackageObjectKey != "" {
+		t.Fatalf("original key = %q, want none", after.OriginalPackageObjectKey)
+	}
+}

@@ -157,7 +157,7 @@ func (h *Handler) getAssetDetail(c *gin.Context) {
 		Joins("LEFT JOIN asset_files f ON f.asset_version_id = v.id").
 		Where("v.asset_id = ?", asset.ID).
 		Group("v.id").
-		Order("v.import_date DESC").
+		Order("v.import_date DESC, v.id DESC").
 		Scan(&versions).Error
 	if err != nil {
 		respond500(c, err)
@@ -218,19 +218,7 @@ func (h *Handler) getAssetDetail(c *gin.Context) {
 			respond500(c, err)
 			return
 		}
-		for _, f := range files {
-			view.Files = append(view.Files, assetFileView{
-				ID:               f.ID,
-				RelativePath:     f.RelativePath,
-				SizeBytes:        f.SizeBytes,
-				ContentHash:      f.ContentHash,
-				ObjectKey:        f.ObjectKey,
-				DetectedType:     f.DetectedType,
-				PreviewObjectKey: f.PreviewObjectKey,
-				PreviewStatus:    f.PreviewStatus,
-				PreviewError:     f.PreviewError,
-			})
-		}
+		view.Files = assetFileViews(files)
 	}
 
 	// Gallery images (asset-level), ordered for a stable strip.
@@ -703,4 +691,42 @@ func validateSourceURL(raw string) (string, error) {
 		return "", asError("source_url must include a host")
 	}
 	return s, nil
+}
+
+func assetFileViews(files []models.AssetFile) []assetFileView {
+	out := make([]assetFileView, 0, len(files))
+	for _, f := range files {
+		out = append(out, assetFileView{
+			ID: f.ID, RelativePath: f.RelativePath, SizeBytes: f.SizeBytes,
+			ContentHash: f.ContentHash, ObjectKey: f.ObjectKey, DetectedType: f.DetectedType,
+			PreviewObjectKey: f.PreviewObjectKey, PreviewStatus: f.PreviewStatus, PreviewError: f.PreviewError,
+		})
+	}
+	return out
+}
+
+func (h *Handler) getAssetVersionFiles(c *gin.Context) {
+	assetID, ok := parseIDParam(c, "id")
+	if !ok {
+		return
+	}
+	versionID, ok := parseIDParam(c, "vid")
+	if !ok {
+		return
+	}
+	db := h.db.WithContext(c.Request.Context())
+	var version models.AssetVersion
+	err := db.Joins("JOIN assets a ON a.id = asset_versions.asset_id").
+		Where("asset_versions.id = ? AND a.id = ? AND a.library_id = ?", versionID, assetID, getLibrary(c).ID).
+		First(&version).Error
+	if err != nil {
+		respondGORM(c, err, "asset version not found")
+		return
+	}
+	var files []models.AssetFile
+	if err := db.Where("asset_version_id = ?", versionID).Order("relative_path").Find(&files).Error; err != nil {
+		respond500(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, assetFileViews(files))
 }

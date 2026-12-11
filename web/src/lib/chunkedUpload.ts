@@ -174,6 +174,38 @@ export async function uploadFileChunked({
     rememberSession(file, session.upload_id);
   }
 
+  const done = await sendRemainingChunks(file, session, signal, onProgress);
+  forgetSession(file);
+  onProgress?.(1);
+  return importResponse(done);
+}
+
+export async function uploadPackFileChunked(
+  url: string,
+  file: File,
+  signal: AbortSignal,
+  onProgress: (fraction: number) => void,
+  knownSHA: { value?: string },
+): Promise<void> {
+  throwIfAborted(signal);
+  knownSHA.value ??= await hashFile(file, signal);
+  const session = await fetchJson<SessionState>(url + "/multipart", {
+    method: "POST",
+    body: JSON.stringify({ sha256: knownSHA.value }),
+    signal,
+  });
+  if (session.status !== "completed") {
+    await sendRemainingChunks(file, session, signal, onProgress);
+  }
+  onProgress(1);
+}
+
+async function sendRemainingChunks(
+  file: File,
+  session: SessionState,
+  signal?: AbortSignal,
+  onProgress?: (fraction: number) => void,
+): Promise<SessionState> {
   const { upload_id: uploadId, chunk_size: chunkSize } = session;
   onProgress?.(file.size ? session.received_bytes / file.size : 0);
 
@@ -187,12 +219,10 @@ export async function uploadFileChunked({
     index = state.next_chunk;
   }
 
-  const done = await fetchJson<SessionState>(`/api/imports/uploads/${uploadId}/complete`, {
+  return fetchJson<SessionState>(`/api/imports/uploads/${uploadId}/complete`, {
     method: "POST",
+    signal,
   });
-  forgetSession(file);
-  onProgress?.(1);
-  return importResponse(done);
 }
 
 // cancelChunkedUpload releases the server-side session.

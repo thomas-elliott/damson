@@ -126,6 +126,7 @@ func New(d Deps) *Handler {
 // user's membership in their current library.
 func AddRoutes(root *gin.RouterGroup, authMiddleware gin.HandlerFunc, h *Handler) {
 	// Public
+	root.GET("/pack-download/:ticket", h.getPackDownload)
 	root.GET("/health", h.getHealth)
 	root.GET("/auth/mode", h.getAuthMode)
 	if h.authMode == config.AuthModeLocal {
@@ -203,6 +204,12 @@ func AddRoutes(root *gin.RouterGroup, authMiddleware gin.HandlerFunc, h *Handler
 	scoped.GET("/metadata/search", h.getMetadataSearch)
 
 	// Imports
+	scoped.POST("/pack-sessions", h.postPackSession)
+	scoped.PUT(PackFileRoute, h.putPackFile)
+	scoped.POST(PackFileRoute+"/multipart", h.postPackMultipart)
+	scoped.POST("/pack-sessions/:id/finalise", h.postPackFinalise)
+	scoped.DELETE("/pack-sessions/:id", h.deletePackSession)
+	scoped.POST("/assets/:id/versions/:vid/pack-download", h.postPackDownload)
 	scoped.POST("/imports", h.postImport)
 	scoped.POST("/imports/preflight", h.postImportPreflight)
 
@@ -220,6 +227,7 @@ func AddRoutes(root *gin.RouterGroup, authMiddleware gin.HandlerFunc, h *Handler
 	scoped.POST("/imports/:id/retry", h.postImportRetry)
 	scoped.POST("/imports/:id/dismiss", h.postImportDismiss)
 	scoped.GET("/triage", h.getTriage)
+	scoped.GET("/assets/:id/versions/:vid/files", h.getAssetVersionFiles)
 	scoped.PATCH("/assets/:id/versions/:vid", h.patchAssetVersion)
 	scoped.DELETE("/assets/:id/versions/:vid", h.deleteAssetVersion)
 	scoped.POST("/assets/:id/merge", h.postAssetMerge)
