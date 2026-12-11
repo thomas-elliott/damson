@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -286,7 +288,7 @@ func TestCustomPack_ResumesChunksAndReleasesStagedBlobs(t *testing.T) {
 	requireStatus(t, putChunk(r, chunkPath(unfinished.UploadID, 0), []byte("other ch")), http.StatusOK)
 	requireStatus(t, performRequest(r, http.MethodDelete, abandoned.route(), nil), http.StatusNoContent)
 	requireStatus(t, putChunk(r, chunkPath(unfinished.UploadID, 1), []byte("unk data")), http.StatusConflict)
-	assertUploadClosed(t, db, unfinished.UploadID, models.UploadAborted)
+	assertUploadClosed(t, db, store, unfinished.UploadID, models.UploadAborted)
 
 	expiring := openTestPack(t, r, packInput{Name: "Expiring", Files: []packInputFile{{Path: "unfinished.bin", Size: 16}}})
 	expiringReq := performRequest(r, http.MethodPost, expiring.file(0)+"/multipart", map[string]string{"sha256": hexSum([]byte("more chunk bytes"))})
@@ -301,7 +303,7 @@ func TestCustomPack_ResumesChunksAndReleasesStagedBlobs(t *testing.T) {
 	if _, err := uploads.SweepOnce(context.Background(), db, store, now); err != nil {
 		t.Fatal(err)
 	}
-	assertUploadClosed(t, db, expiringUpload.UploadID, models.UploadExpired)
+	assertUploadClosed(t, db, store, expiringUpload.UploadID, models.UploadExpired)
 	requireStatus(t, putChunk(r, cancelled.file(0), []byte("cancel")), http.StatusConflict)
 	requireStatus(t, putChunk(r, expired.file(0), []byte("expired")), http.StatusConflict)
 	orphans, err := cleanup.FindOrphans(context.Background(), store, db, 0, now.Add(time.Hour))
@@ -320,11 +322,14 @@ func TestCustomPack_ResumesChunksAndReleasesStagedBlobs(t *testing.T) {
 	}
 }
 
-func assertUploadClosed(t *testing.T, db *gorm.DB, id uint, status string) {
+func assertUploadClosed(t *testing.T, db *gorm.DB, store storage.Service, id uint, status string) {
 	t.Helper()
 	var s models.UploadSession
 	if err := db.First(&s, id).Error; err != nil || s.Status != status {
 		t.Fatalf("upload %d: status %q, want %q, err=%v", id, s.Status, status, err)
+	}
+	if _, err := store.ResumeMultipart(t.Context(), storage.Blobs, s.Sha256, s.BackendUploadID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("multipart data still exists after %s: %v", status, err)
 	}
 }
 

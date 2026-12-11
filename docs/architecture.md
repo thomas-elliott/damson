@@ -197,7 +197,7 @@ Errors go through the `respondNNN` helpers in `helpers.go`. Inside a transaction
 
 ## Import pipeline
 
-Bytes arrive by one of two transports, which share `import_create.go`:
+Ordinary imports use one of two transports, which share `import_create.go`:
 
 - A one-shot upload is a streamed multipart `POST /api/imports`. Text fields must come before the
   `file` part.

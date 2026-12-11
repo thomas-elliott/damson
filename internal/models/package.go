@@ -2,8 +2,7 @@ package models
 
 import "fmt"
 
-// Package kinds: how a version's original arrived. A version with no
-// original has a blank kind.
+// Package kinds describe a version's input, including versions without an original.
 const (
 	PackageKindUnityPackage = "unitypackage"
 	PackageKindZip          = "zip"
