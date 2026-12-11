@@ -18,7 +18,7 @@ import {
   uploadFileChunked,
   type UploadPhase,
 } from "@/lib/chunkedUpload";
-import { createPackUpload, type PackUploadRequest } from "@/lib/packUpload";
+import { createPackUpload, type PackResult, type PackUploadRequest } from "@/lib/packUpload";
 import { setNotifier } from "@/lib/notificationBridge";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -269,10 +269,30 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       const closeSession = () => {
         void pack.close().catch(() => {});
       };
+      const announceSaved = (result: PackResult, message?: string) => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.assets() });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.asset(result.asset_id) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.tags });
+        pushNotification({
+          tone: "success",
+          title: request.edit
+            ? `Saved a new version of ${request.name}`
+            : `Uploaded ${request.name}`,
+          message,
+          source: "upload",
+          href: `/library/${result.asset_id}/package`,
+        });
+      };
       const cancel = () => {
         controller.abort();
         uploadQueue.current = uploadQueue.current.filter((entry) => entry.id !== id);
-        closeSession();
+        void pack
+          .close()
+          .then((saved) => {
+            if (saved) announceSaved(saved, "It was saved before the cancel reached the server.");
+          })
+          .catch(() => {});
         remove();
         request.onClosed?.();
       };
@@ -315,18 +335,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
             if (signal.aborted) return;
             remove();
             request.onSaved?.(result);
-            void queryClient.invalidateQueries({ queryKey: queryKeys.assets() });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.asset(result.asset_id) });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.tags });
-            pushNotification({
-              tone: "success",
-              title: request.edit
-                ? `Saved a new version of ${request.name}`
-                : `Uploaded ${request.name}`,
-              source: "upload",
-              href: `/library/${result.asset_id}/package`,
-            });
+            announceSaved(result);
           })
           .catch((err: unknown) => {
             if (signal.aborted) return;

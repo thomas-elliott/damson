@@ -29,7 +29,7 @@ vi.mock("@/hooks/useDataQueries", () => ({
       id: 7,
       name: "Castle Pack",
       current_version_id: 3,
-      versions: [],
+      versions: [{ id: 3, package_kind: "custom", import_date: "2026-12-01T00:00:00Z" }],
       files: FILES,
     },
     loading: false,
@@ -131,6 +131,25 @@ describe("FileBrowser root listing", () => {
     const names = listing();
     expect(names).toContain("Castle.fbx");
     expect(names).not.toContain("Assets");
+  });
+});
+
+describe("FileBrowser pack editing", () => {
+  it("keeps Escape and the arrow keys on the page while an edit is open", async () => {
+    const onExit = vi.fn();
+    const onStepPackage = vi.fn();
+    render(
+      <TooltipProvider>
+        <FileBrowser assetId={7} onExit={onExit} onStepPackage={onStepPackage} />
+      </TooltipProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Edit files" }));
+
+    await userEvent.keyboard("{Escape}{ArrowRight}{ArrowLeft}");
+
+    expect(onExit).not.toHaveBeenCalled();
+    expect(onStepPackage).not.toHaveBeenCalled();
+    expect(screen.getByText(/0 to add · 0 to remove/)).toBeInTheDocument();
   });
 });
 

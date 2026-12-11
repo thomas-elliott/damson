@@ -67,9 +67,9 @@ export function FileBrowser({
 }: {
   assetId: number;
   initialVersionId?: number;
-  /** Escape at the top of the pack, with nothing open, leaves the browser. */
+  /** Escape at the top of the pack, with nothing open and no edit in progress, leaves the browser. */
   onExit?: () => void;
-  /** The arrow keys step to the previous or next package while no file is open. */
+  /** The arrow keys step to the previous or next package while no file is open and no edit is in progress. */
   onStepPackage?: (delta: -1 | 1) => void;
 }) {
   const { data: asset, loading, reload } = useAssetDetail(assetId);
@@ -369,8 +369,8 @@ export function FileBrowser({
       path,
       step,
       clearResults,
-      onExit,
-      onStepPackage,
+      onExit: draft ? undefined : onExit,
+      onStepPackage: draft ? undefined : onStepPackage,
     };
   });
   const bindings = useMemo<KeyBinding[]>(

@@ -43,7 +43,8 @@ export function createPackUpload(request: PackUploadRequest, signal: AbortSignal
   const sessionUrl = () => `/api/pack-sessions/${session?.id}`;
 
   async function close() {
-    if (session) await fetchMaybeJson(sessionUrl(), { method: "DELETE" });
+    if (!session) return null;
+    return fetchMaybeJson<PackResult>(sessionUrl(), { method: "DELETE" });
   }
 
   async function run(
