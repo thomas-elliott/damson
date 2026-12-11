@@ -8,6 +8,7 @@ const (
 	PackageKindUnityPackage = "unitypackage"
 	PackageKindZip          = "zip"
 	PackageKindLoose        = "loose"
+	PackageKindCustom       = "custom"
 )
 
 // IsArchiveKind reports whether kind's original is an archive kept under
@@ -45,6 +46,7 @@ type ObjectKeyColumn struct {
 // sweep deletes any object that no live row here references, so a new key
 // column must be added to this list.
 var ObjectKeyColumns = []ObjectKeyColumn{
+	{Table: "pack_files", Column: "object_key", Prefix: "blobs", Live: "EXISTS (SELECT 1 FROM pack_sessions WHERE pack_sessions.id = pack_files.pack_session_id AND pack_sessions.status = 'open')"},
 	{Table: "asset_files", Column: "object_key", Prefix: "blobs"},
 	{Table: "asset_files", Column: "preview_object_key", Prefix: "thumbs"},
 	{Table: "assets", Column: "thumbnail_object_key", Prefix: "thumbs"},

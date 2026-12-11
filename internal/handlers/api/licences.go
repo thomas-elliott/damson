@@ -212,34 +212,3 @@ func (h *Handler) postDetectLicence(c *gin.Context) {
 		"status":               licence.StatusFor(r.DetectedType, r.Attributes),
 	})
 }
-
-// pickLicenceCandidate scans the manifest for common licence filenames.
-// It looks for root-level LICENSE/COPYING variants, case-insensitively.
-func pickLicenceCandidate(files []models.AssetFile) *models.AssetFile {
-	names := []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.LESSER", "UNLICENSE"}
-	// Prefer root-level (no `/` in the remainder after the package folder).
-	var best *models.AssetFile
-	for i := range files {
-		f := &files[i]
-		base := strings.ToUpper(lastPathSegment(f.RelativePath))
-		for _, n := range names {
-			if strings.EqualFold(base, n) {
-				if best == nil || segmentDepth(f.RelativePath) < segmentDepth(best.RelativePath) {
-					best = f
-				}
-			}
-		}
-	}
-	return best
-}
-
-func lastPathSegment(p string) string {
-	if i := strings.LastIndex(p, "/"); i >= 0 {
-		return p[i+1:]
-	}
-	return p
-}
-
-func segmentDepth(p string) int {
-	return strings.Count(p, "/")
-}

@@ -45,6 +45,15 @@ var ErrDisabled = errors.New("previews are disabled for this library")
 // previews off. A nil enq marks the files without enqueuing; the boot-time
 // ResumeInFlight picks them up.
 func Queue(ctx context.Context, db *gorm.DB, enq Enqueuer, job Job) (int, error) {
+	return queue(ctx, db, enq, job, false)
+}
+
+// QueueUnrendered queues previews while keeping usable derivatives inherited by a version.
+func QueueUnrendered(ctx context.Context, db *gorm.DB, enq Enqueuer, job Job) (int, error) {
+	return queue(ctx, db, enq, job, true)
+}
+
+func queue(ctx context.Context, db *gorm.DB, enq Enqueuer, job Job, keepRendered bool) (int, error) {
 	settings, err := library.Settings(db.WithContext(ctx), job.LibraryID)
 	if err != nil {
 		return 0, err
@@ -55,7 +64,7 @@ func Queue(ctx context.Context, db *gorm.DB, enq Enqueuer, job Job) (int, error)
 	queued := 0
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		if queued, err = markQueued(tx, job.VersionID, job.FileID); err != nil {
+		if queued, err = markQueued(tx, job.VersionID, job.FileID, keepRendered); err != nil {
 			return err
 		}
 		if enq == nil {
@@ -85,10 +94,13 @@ func FailJob(ctx context.Context, db *gorm.DB, job Job, reason string) error {
 // status: supported files become 'queued', everything else 'unsupported'.
 // With fileID != 0 only that file is (re)classified. Returns the number of
 // files left queued.
-func markQueued(tx *gorm.DB, versionID, fileID uint) (int, error) {
+func markQueued(tx *gorm.DB, versionID, fileID uint, keepRendered bool) (int, error) {
 	q := tx.Where("asset_version_id = ?", versionID)
 	if fileID != 0 {
 		q = q.Where("id = ?", fileID)
+	}
+	if keepRendered {
+		q = q.Where("preview_status <> ? OR COALESCE(preview_object_key, '') = ''", StatusDone)
 	}
 	var files []models.AssetFile
 	if err := q.Find(&files).Error; err != nil {

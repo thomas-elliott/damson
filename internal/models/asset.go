@@ -57,7 +57,7 @@ type AssetVersion struct {
 	ImportDate               time.Time `gorm:"not null;default:current_timestamp;index:idx_version_asset_date,sort:desc"`
 	OriginalPackageObjectKey string
 	OriginalPackagePurged    bool   `gorm:"not null;default:false"`
-	PackageKind              string // 'unitypackage' | 'zip' | 'loose' | ''
+	PackageKind              string // 'unitypackage' | 'zip' | 'loose' | 'custom' | ''
 	// FilesPending is set while the version's import has not committed its
 	// files; ChooseCurrent passes over such a version.
 	FilesPending    bool `gorm:"not null;default:false"`

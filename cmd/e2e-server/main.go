@@ -204,6 +204,7 @@ func resetSchema(gdb *gorm.DB) error {
 // is included so a reset also clears any pending/queued background jobs, leaving
 // no orphans pointing at truncated domain rows.
 var dataTables = []string{
+	"pack_download_tickets", "pack_files", "pack_sessions",
 	"river_job",
 	"audit_log",
 	"asset_tags",

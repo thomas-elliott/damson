@@ -236,6 +236,19 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 	if !ok {
 		return
 	}
+	db := h.db.WithContext(c.Request.Context())
+	if session.PackFileID != nil {
+		db = db.Begin()
+		if db.Error != nil {
+			respond500(c, db.Error)
+			return
+		}
+		defer db.Rollback()
+		if err := lockPackUpload(db, session); err != nil {
+			respondPackError(c, err)
+			return
+		}
+	}
 	if !h.requireOpenSession(c, session) {
 		return
 	}
@@ -289,6 +302,13 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 		return
 	}
 
+	if session.PackFileID != nil && c.Request.ContentLength < 0 {
+		if _, err := io.Copy(io.Discard, body); err != nil {
+			respondUploadOrServerError(c, err, err)
+			return
+		}
+	}
+
 	state, err := marshalUploadHash(running)
 	if err != nil {
 		respond500(c, err)
@@ -302,7 +322,7 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 
 	// Conditional on next_chunk: two requests racing the same index must not
 	// both advance the running hash. The loser gets 409 and re-reads the state.
-	res := h.db.WithContext(ctx).Model(&models.UploadSession{}).
+	res := db.Model(&models.UploadSession{}).
 		Where("id = ? AND status = ? AND next_chunk = ?", session.ID, models.UploadOpen, index).
 		Updates(map[string]any{
 			"received_bytes": session.ReceivedBytes + expected,
@@ -320,6 +340,12 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 		return
 	}
 
+	if session.PackFileID != nil {
+		if err := db.Commit().Error; err != nil {
+			respond500(c, err)
+			return
+		}
+	}
 	session.ReceivedBytes += expected
 	session.NextChunk = index + 1
 	c.JSON(http.StatusOK, sessionResponse(session))
@@ -330,6 +356,10 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 func (h *Handler) postUploadComplete(c *gin.Context) {
 	session, ok := h.loadUploadSession(c)
 	if !ok {
+		return
+	}
+	if session.PackFileID != nil {
+		h.completePackMultipart(c, session)
 		return
 	}
 	if session.Status == models.UploadCompleted {
@@ -416,6 +446,10 @@ func (h *Handler) deleteUploadSession(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if session.PackFileID != nil {
+		respond409(c, "cancel the pack upload instead")
+		return
+	}
 	if session.Status != models.UploadOpen {
 		c.Status(http.StatusNoContent)
 		return
@@ -480,7 +514,7 @@ func (h *Handler) uploadContext(c *gin.Context) (*models.Library, *models.User, 
 }
 
 func (h *Handler) loadUploadSession(c *gin.Context) (*models.UploadSession, bool) {
-	lib, _, ok := h.uploadContext(c)
+	lib, user, ok := h.uploadContext(c)
 	if !ok {
 		return nil, false
 	}
@@ -490,7 +524,7 @@ func (h *Handler) loadUploadSession(c *gin.Context) (*models.UploadSession, bool
 	}
 	var s models.UploadSession
 	err := h.db.WithContext(c.Request.Context()).
-		Where("id = ? AND library_id = ?", id, lib.ID).
+		Where("id = ? AND library_id = ? AND (pack_file_id IS NULL OR user_id = ?)", id, lib.ID, user.ID).
 		First(&s).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

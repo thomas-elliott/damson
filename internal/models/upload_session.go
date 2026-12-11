@@ -32,6 +32,7 @@ type UploadSession struct {
 	ReceivedBytes   int64 `gorm:"not null;default:0"`
 	NextChunk       int   `gorm:"not null;default:0"`
 
+	PackFileID         *uint
 	TargetAssetID      *uint
 	StoreVersion       string `gorm:"not null;default:''"`
 	SourceKind         string `gorm:"not null;default:''"`

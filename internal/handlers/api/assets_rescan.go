@@ -2,11 +2,9 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/thomas-elliott/damson/internal/audit"
 	"github.com/thomas-elliott/damson/internal/auth"
-	"github.com/thomas-elliott/damson/internal/imaging"
 	"github.com/thomas-elliott/damson/internal/library"
 	"github.com/thomas-elliott/damson/internal/licence"
 	"github.com/thomas-elliott/damson/internal/models"
@@ -109,37 +106,13 @@ func (h *Handler) postAssetRescan(c *gin.Context) {
 // persists it. As an automatic write it never replaces a reviewed licence.
 // Returns whether it wrote a licence and the asset's licence type.
 func (h *Handler) rescanLicence(c *gin.Context, asset *models.Asset, files []models.AssetFile) (bool, string) {
-	candidate := pickLicenceCandidate(files)
-	if candidate == nil {
+	l, err := licence.DetectFile(c.Request.Context(), h.storage, files)
+	if err != nil {
+		slog.Warn("rescan: read licence", "err", err, "asset_id", asset.ID)
 		return false, ""
 	}
-	blob, err := h.storage.Get(c.Request.Context(), storage.Blobs, candidate.ObjectKey)
-	if err != nil {
-		slog.Warn("rescan: fetch licence blob", "err", err, "object_key", candidate.ObjectKey)
+	if l == nil {
 		return false, ""
-	}
-	defer blob.Close()
-	buf := make([]byte, 128*1024)
-	n := 0
-	for n < len(buf) {
-		m, rerr := blob.Read(buf[n:])
-		n += m
-		if rerr != nil {
-			break
-		}
-	}
-	det := licence.Detect(string(buf[:n]))
-	attrsJSON, err := json.Marshal(det.Attributes)
-	if err != nil {
-		slog.Warn("rescan: marshal licence attributes", "err", err, "asset_id", asset.ID)
-		return false, det.DetectedType
-	}
-	l := models.Licence{
-		DetectedType:        det.DetectedType,
-		DetectionConfidence: det.DetectionConfidence,
-		CanonicalDiff:       det.CanonicalDiff,
-		OriginalText:        string(buf[:n]),
-		AttributesJSON:      attrsJSON,
 	}
 	var (
 		prev    *models.Licence
@@ -147,18 +120,18 @@ func (h *Handler) rescanLicence(c *gin.Context, asset *models.Asset, files []mod
 	)
 	err = h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var err error
-		prev, written, err = licence.Replace(tx, asset.ID, &l, licence.Automatic)
+		prev, written, err = licence.Replace(tx, asset.ID, l, licence.Automatic)
 		return err
 	})
 	if err != nil {
 		slog.Warn("rescan: persist licence", "err", err, "asset_id", asset.ID)
-		return false, det.DetectedType
+		return false, l.DetectedType
 	}
 	if !written {
 		return false, prev.DetectedType
 	}
 	asset.LicenceID = &l.ID
-	return true, det.DetectedType
+	return true, l.DetectedType
 }
 
 // rescanThumbnail re-derives the asset's main thumbnail from the current
@@ -181,7 +154,7 @@ func (h *Handler) rescanThumbnail(c *gin.Context, libraryID uint, asset *models.
 		return false
 	}
 
-	if candidate := pickThumbnailCandidate(files); candidate != nil {
+	if candidate := thumbnail.PickCandidate(files); candidate != nil {
 		if blob, ferr := h.storage.Get(c.Request.Context(), storage.Blobs, candidate.ObjectKey); ferr != nil {
 			slog.Warn("rescan: fetch thumbnail blob", "err", ferr, "object_key", candidate.ObjectKey)
 		} else {
@@ -241,44 +214,6 @@ func (h *Handler) rescanPreviews(c *gin.Context, libraryID, versionID uint) int 
 		slog.Warn("rescan: queue previews", "err", err, "version_id", versionID)
 	}
 	return queued
-}
-
-// Base scores for a thumbnail source. Higher means more useful: any image
-// the decoders read (imaging.IsImage) wins over an audio or font render.
-const imageThumbnailScore = 3
-
-var nonImageThumbnailExts = map[string]int{
-	".wav": 1, ".mp3": 1, ".ogg": 1, ".oga": 1,
-	".ttf": 1, ".otf": 1,
-}
-
-// pickThumbnailCandidate chooses the best file to derive the asset thumbnail
-// from: a renderable type, preferring rasters and preview-flavoured filenames
-// (preview/icon/thumbnail/screenshot). Returns nil when nothing is renderable.
-func pickThumbnailCandidate(files []models.AssetFile) *models.AssetFile {
-	var best *models.AssetFile
-	bestScore := 0
-	for i := range files {
-		f := &files[i]
-		base := nonImageThumbnailExts[strings.ToLower(filepath.Ext(f.RelativePath))]
-		if imaging.IsImage(f.RelativePath) {
-			base = imageThumbnailScore
-		}
-		if base == 0 {
-			continue
-		}
-		score := base
-		name := strings.ToLower(f.RelativePath)
-		if strings.Contains(name, "preview") || strings.Contains(name, "thumb") ||
-			strings.Contains(name, "icon") || strings.Contains(name, "screenshot") {
-			score += 2
-		}
-		if score > bestScore {
-			bestScore = score
-			best = f
-		}
-	}
-	return best
 }
 
 // pickPreviewDerivative chooses a file whose backend preview already rendered,

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/thomas-elliott/damson/internal/extract"
 	"github.com/thomas-elliott/damson/internal/library"
+	"github.com/thomas-elliott/damson/internal/licence"
 	"github.com/thomas-elliott/damson/internal/models"
 	"github.com/thomas-elliott/damson/internal/preview"
 	"github.com/thomas-elliott/damson/internal/storage"
@@ -57,6 +59,7 @@ type jobContext struct {
 	settings *models.LibrarySettings
 
 	extracted *extract.UnityResult
+	packFiles []models.AssetFile
 	thumbKey  string
 	thumbType string
 	fileCount int
@@ -78,7 +81,7 @@ type stage struct {
 // reextract, so a re-extract writes files the way an import does.
 var stages = []stage{
 	{announce: StageExtracting, run: extractFiles, reextract: true},
-	{announce: StageDetecting},
+	{announce: StageDetecting, run: detectPackLicence},
 	{announce: StageThumbnailing, run: chooseCover, reextract: true},
 	{run: writeFiles, reextract: true},
 	{announce: StageEnriching, run: enrichVersion},
@@ -125,7 +128,7 @@ func Run(ctx context.Context, deps Deps, job Job) error {
 		return fail(fmt.Sprintf("library mismatch: job=%d row=%d", job.LibraryID, jc.libraryID))
 	}
 
-	if jc.version.OriginalPackageObjectKey == "" {
+	if jc.version.OriginalPackageObjectKey == "" && jc.version.PackageKind != models.PackageKindCustom {
 		return fail("source blob missing — original_package_object_key not set on version")
 	}
 
@@ -250,8 +253,19 @@ func chooseCover(ctx context.Context, deps Deps, jc *jobContext) error {
 		Audio:  jc.settings.ThumbnailsAudioEnabled,
 		Font:   jc.settings.ThumbnailsFontEnabled,
 	}
-	filename, contentType, size := looseSourceMetadata(deps.DB.WithContext(ctx), jc.version.ID, jc.asset.Name)
-	blob, err := OpenOriginal(ctx, deps.Storage, jc.version)
+	key := jc.version.OriginalPackageObjectKey
+	var filename, contentType string
+	var size int64
+	if jc.version.PackageKind == models.PackageKindCustom {
+		cover := thumbnail.PickCandidate(jc.packFiles)
+		if cover == nil {
+			return nil
+		}
+		key, filename, contentType, size = cover.ObjectKey, cover.RelativePath, cover.DetectedType, cover.SizeBytes
+	} else {
+		filename, contentType, size = looseSourceMetadata(deps.DB.WithContext(ctx), jc.version.ID, jc.asset.Name)
+	}
+	blob, err := deps.Storage.Get(ctx, storage.Blobs, key)
 	if err != nil {
 		slog.Warn("imports: fetch blob for thumbnail", "err", err, "object_key", jc.version.OriginalPackageObjectKey)
 		return nil
@@ -312,8 +326,10 @@ func writeFiles(ctx context.Context, deps Deps, jc *jobContext) error {
 // never fail the import. The enriching stage is announced even when
 // enrichment is off, so the SSE stage sequence stays stable.
 func enrichVersion(ctx context.Context, deps Deps, jc *jobContext) error {
-	ApplySourceHints(ctx, deps, *jc)
-	enrichAsset(ctx, deps, *jc)
+	if jc.version.PackageKind != models.PackageKindCustom {
+		ApplySourceHints(ctx, deps, *jc)
+		enrichAsset(ctx, deps, *jc)
+	}
 	enqueuePreviews(ctx, deps, *jc)
 	return nil
 }
@@ -354,7 +370,11 @@ func maybePurgeOriginal(ctx context.Context, deps Deps, jc jobContext) {
 // enqueuePreviews hands a committed version to the preview queue. A library
 // with previews off skips it. preview.Queue reads the previews setting itself.
 func enqueuePreviews(ctx context.Context, deps Deps, jc jobContext) {
-	_, err := preview.Queue(ctx, deps.DB, deps.Previews, preview.Job{LibraryID: jc.libraryID, VersionID: jc.version.ID})
+	enqueue := preview.Queue
+	if jc.version.PackageKind == models.PackageKindCustom {
+		enqueue = preview.QueueUnrendered
+	}
+	_, err := enqueue(ctx, deps.DB, deps.Previews, preview.Job{LibraryID: jc.libraryID, VersionID: jc.version.ID})
 	if err != nil && !errors.Is(err, preview.ErrDisabled) {
 		slog.Warn("imports: queue previews", "err", err, "version_id", jc.version.ID)
 	}
@@ -524,4 +544,37 @@ func WriteAssetFiles(tx *gorm.DB, versionID uint, looseObjectKey string, looseSi
 		return 0, 0, err
 	}
 	return len(rows), total, nil
+}
+
+func detectPackLicence(ctx context.Context, deps Deps, jc *jobContext) error {
+	if jc.version.PackageKind != models.PackageKindCustom {
+		return nil
+	}
+	db := deps.DB.WithContext(ctx)
+	if err := db.Where("asset_version_id = ?", jc.version.ID).Order("relative_path").Find(&jc.packFiles).Error; err != nil {
+		return &retryError{op: "load pack files for licence detection", err: err}
+	}
+	found, err := licence.DetectFile(ctx, deps.Storage, jc.packFiles)
+	if err != nil {
+		return &retryError{op: "read pack licence", err: err}
+	}
+	if found == nil {
+		return nil
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var current models.Asset
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND library_id = ?", jc.asset.ID, jc.libraryID).First(&current).Error; err != nil {
+			return err
+		}
+		if current.CurrentVersionID == nil || *current.CurrentVersionID != jc.version.ID {
+			return nil
+		}
+		_, _, err := licence.Replace(tx, current.ID, found, licence.Automatic)
+		return err
+	})
+	if err != nil {
+		return &retryError{op: "record pack licence", err: err}
+	}
+	return nil
 }
