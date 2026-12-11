@@ -255,7 +255,18 @@ function ProjectPinRow({
         </Link>
       </td>
       <td className="py-2 font-mono text-muted-foreground">
-        {pin.is_reference ? "Reference" : pin.version_label}
+        {pin.is_reference ? (
+          "Reference"
+        ) : pin.pinned_version_id ? (
+          <Link
+            className="hover:underline"
+            to={`/library/${pin.asset_id}/package?version=${pin.pinned_version_id}`}
+          >
+            {pin.version_label || "Unversioned"}
+          </Link>
+        ) : (
+          pin.version_label
+        )}
       </td>
       <td
         className={"py-2 font-mono " + (pin.has_update ? "text-warning" : "text-subtle-foreground")}

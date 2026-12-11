@@ -49,6 +49,7 @@ export default defineConfig({
             "react",
             "react-dom",
             "react-dom/client",
+            "react-dropzone",
           ],
         },
         test: {

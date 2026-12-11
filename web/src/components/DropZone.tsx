@@ -1,16 +1,11 @@
-import { createContext, useCallback, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { useDropzone } from "react-dropzone";
 
+import { CreatePackDialog } from "@/components/CreatePackDialog";
 import { useNotifications } from "@/components/notifications/NotificationProvider";
-import { useUploadIntent } from "@/components/UploadIntentDialog";
 import { DropOverlay, cn } from "@/design-system";
-import {
-  bundleFilesToZip,
-  bundleName,
-  hasFolderStructure,
-  isArchiveFile,
-  topFolderName,
-} from "@/lib/bundleUpload";
+import { useTags } from "@/hooks/useDataQueries";
+import { isArchiveFile, packFile, topFolderName, type PackFile } from "@/lib/packFiles";
 
 const DropZoneContext = createContext<((files: File[]) => void) | null>(null);
 
@@ -20,44 +15,29 @@ export function useLibraryUpload() {
 
 /** Shares the Library's upload flow between the page and the Add dialog. */
 export function DropZone({ children }: { children: ReactNode }) {
-  const { startUpload, notify } = useNotifications();
-  const { ask, dialog } = useUploadIntent();
+  const { startUpload, startPackUpload, cancelUpload } = useNotifications();
+  const [selection, setSelection] = useState<{
+    raw: File[];
+    loose: PackFile[];
+    archives: File[];
+  } | null>(null);
+  const [pendingId, setPendingId] = useState<string>();
+  const [error, setError] = useState<string>();
+  const generation = useRef(0);
+  const { data: tags } = useTags(selection !== null);
 
   const onDrop = useCallback(
     (files: File[]) => {
-      if (files.length === 0) return;
-
-      const folder = hasFolderStructure(files);
-      const unambiguous = (files.length === 1 || files.every(isArchiveFile)) && !folder;
-      if (unambiguous) {
+      if (!files.length || pendingId) return;
+      setError(undefined);
+      const loose = files.filter((file) => !isArchiveFile(file)).map((file) => packFile(file));
+      if (loose.length < 2) {
         startUpload(files);
         return;
       }
-
-      void (async () => {
-        const intent = await ask({
-          fileCount: files.length,
-          totalBytes: files.reduce((sum, f) => sum + f.size, 0),
-          folderName: topFolderName(files),
-        });
-        if (intent === null) return;
-        if (intent === "separate") {
-          startUpload(files);
-          return;
-        }
-        try {
-          const zip = await bundleFilesToZip(files, bundleName(files));
-          startUpload([zip]);
-        } catch (err) {
-          notify({
-            tone: "error",
-            title: "Could not bundle the upload",
-            message: err instanceof Error ? err.message : "zipping failed",
-          });
-        }
-      })();
+      setSelection({ raw: files, loose, archives: files.filter(isArchiveFile) });
     },
-    [ask, notify, startUpload],
+    [pendingId, startUpload],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -75,7 +55,49 @@ export function DropZone({ children }: { children: ReactNode }) {
         <input {...getInputProps()} />
         {children}
         <DropOverlay active={isDragActive} />
-        {dialog}
+        {selection && (
+          <CreatePackDialog
+            fileCount={selection.loose.length}
+            totalBytes={selection.loose.reduce((sum, item) => sum + item.file.size, 0)}
+            archiveCount={selection.archives.length}
+            folderName={topFolderName(selection.loose)}
+            tagPaths={tags.map((tag) => tag.path)}
+            busy={!!pendingId}
+            error={error}
+            onCancel={() => {
+              generation.current++;
+              if (pendingId) cancelUpload(pendingId);
+              setPendingId(undefined);
+              setSelection(null);
+            }}
+            onSeparate={() => {
+              startUpload(selection.raw);
+              setSelection(null);
+            }}
+            onUpload={(name, paths) => {
+              const attempt = ++generation.current;
+              setError(undefined);
+              setPendingId(
+                startPackUpload({
+                  name,
+                  files: selection.loose,
+                  tags: paths,
+                  onOpened: () => {
+                    startUpload(selection.archives);
+                    if (generation.current !== attempt) return;
+                    setPendingId(undefined);
+                    setSelection(null);
+                  },
+                  onClosed: (failure) => {
+                    if (generation.current !== attempt) return;
+                    setPendingId(undefined);
+                    setError(failure?.message);
+                  },
+                }),
+              );
+            }}
+          />
+        )}
       </div>
     </DropZoneContext.Provider>
   );

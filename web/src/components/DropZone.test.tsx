@@ -22,6 +22,10 @@ vi.mock("@/components/notifications/NotificationProvider", () => ({
   useNotifications: () => ({ startUpload }),
 }));
 
+vi.mock("@/hooks/useDataQueries", () => ({
+  useTags: () => ({ data: [] }),
+}));
+
 function UploadProbe() {
   const dz = useLibraryUpload();
   return <span>{dz ? "has-upload" : "no-upload"}</span>;

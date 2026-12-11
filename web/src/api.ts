@@ -172,6 +172,33 @@ export function uploadFile(
   signal?: AbortSignal,
   assetId?: number,
 ): Promise<UploadResponse> {
+  const form = new FormData();
+  if (assetId) form.append("asset_id", String(assetId));
+  form.append("file", file);
+  return uploadBody("POST", url, form, onProgress, signal);
+}
+
+export async function uploadPackFile(
+  url: string,
+  file: File,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  try {
+    await uploadBody("PUT", url, file, onProgress, signal);
+  } catch (err) {
+    if (!(err instanceof AuthRedirectError) || !(await renewOrReject())) throw err;
+    await uploadBody("PUT", url, file, onProgress, signal);
+  }
+}
+
+function uploadBody(
+  method: "POST" | "PUT",
+  url: string,
+  body: FormData | File,
+  onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<UploadResponse> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new UploadAbortedError());
@@ -179,14 +206,9 @@ export function uploadFile(
     }
     void (async () => {
       const token = await getAccessToken();
-      // Order matters: the server streams the file part to storage as it
-      // reads, so text fields have to arrive before it.
-      const form = new FormData();
-      if (assetId) form.append("asset_id", String(assetId));
-      form.append("file", file);
-
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", url);
+      xhr.open(method, url);
+      if (method === "PUT") xhr.setRequestHeader("Content-Type", "application/octet-stream");
       if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
       const onAbort = () => xhr.abort();
@@ -231,7 +253,7 @@ export function uploadFile(
         reject(new UploadAbortedError());
         return;
       }
-      xhr.send(form);
-    })();
+      xhr.send(body);
+    })().catch(reject);
   });
 }

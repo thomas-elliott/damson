@@ -18,6 +18,7 @@ import {
   uploadFileChunked,
   type UploadPhase,
 } from "@/lib/chunkedUpload";
+import { createPackUpload, type PackUploadRequest } from "@/lib/packUpload";
 import { setNotifier } from "@/lib/notificationBridge";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -35,6 +36,7 @@ export interface AppNotification {
   readAt?: number;
   source: "upload" | "toast";
   action?: { label: string };
+  href?: string;
 }
 
 export interface Upload {
@@ -44,6 +46,9 @@ export interface Upload {
   progress: number;
   queued: boolean;
   phase?: UploadPhase;
+  pack?: { completed: number; total: number; transferred: number };
+  error?: string;
+  retryable?: boolean;
 }
 
 export interface NotifyInput {
@@ -59,6 +64,8 @@ interface NotificationContextValue {
   unreadCount: number;
   inFlightCount: number;
   startUpload: (files: File[]) => void;
+  startPackUpload: (request: PackUploadRequest) => string;
+  retryUpload: (id: string) => void;
   cancelUpload: (id: string) => void;
   cancelAllUploads: () => void;
   notify: (input: NotifyInput) => void;
@@ -113,6 +120,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const controllers = useRef(new Map<string, AbortController>());
   const uploadQueue = useRef<Array<{ id: string; start: () => void }>>([]);
   const activeUploads = useRef(0);
+  const packActions = useRef(new Map<string, { retry: () => void; cancel: () => void }>());
   const actionHandlers = useRef(new Map<string, () => void>());
 
   const pumpQueue = useCallback(() => {
@@ -245,6 +253,127 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     [runUpload],
   );
 
+  const startPackUpload = useCallback(
+    (request: PackUploadRequest) => {
+      const id = newId();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const pack = createPackUpload(request, signal);
+      let running = false;
+      const update = (patch: Partial<Upload>) =>
+        setUploads((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+      const remove = () => {
+        packActions.current.delete(id);
+        setUploads((prev) => prev.filter((item) => item.id !== id));
+      };
+      const closeSession = () => {
+        void pack.close().catch(() => {});
+      };
+      const cancel = () => {
+        controller.abort();
+        uploadQueue.current = uploadQueue.current.filter((entry) => entry.id !== id);
+        closeSession();
+        remove();
+        request.onClosed?.();
+      };
+      const schedule = (transfer: () => Promise<void>) =>
+        new Promise<void>((resolve, reject) => {
+          if (signal.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          const onAbort = () => reject(signal.reason);
+          signal.addEventListener("abort", onAbort, { once: true });
+          uploadQueue.current.push({
+            id,
+            start: () => {
+              signal.removeEventListener("abort", onAbort);
+              update({ queued: false });
+              void transfer()
+                .finally(() => {
+                  activeUploads.current -= 1;
+                  pumpQueue();
+                })
+                .then(resolve, reject);
+            },
+          });
+          pumpQueue();
+        });
+      const run = () => {
+        if (running || signal.aborted) return;
+        running = true;
+        update({ error: undefined, retryable: false });
+        void pack
+          .run(schedule, ({ fraction, completed, transferred }) =>
+            update({
+              queued: false,
+              progress: fraction,
+              pack: { completed, transferred, total: request.files.length },
+            }),
+          )
+          .then((result) => {
+            if (signal.aborted) return;
+            remove();
+            request.onSaved?.(result);
+            void queryClient.invalidateQueries({ queryKey: queryKeys.assets() });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.asset(result.asset_id) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.tags });
+            pushNotification({
+              tone: "success",
+              title: request.edit
+                ? `Saved a new version of ${request.name}`
+                : `Uploaded ${request.name}`,
+              source: "upload",
+              href: `/library/${result.asset_id}/package`,
+            });
+          })
+          .catch((err: unknown) => {
+            if (signal.aborted) return;
+            const error = err instanceof Error ? err : new Error("Pack upload failed");
+            const fatal =
+              err instanceof ApiError && [400, 403, 404, 409, 410, 413].includes(err.status);
+            if (request.onClosed && (!pack.opened || (fatal && request.edit))) {
+              closeSession();
+              remove();
+              request.onClosed?.(error);
+              if (request.edit)
+                pushNotification({
+                  tone: "error",
+                  title: `Could not save ${request.name}`,
+                  message: error.message,
+                  source: "upload",
+                });
+            } else {
+              update({ queued: false, error: error.message, retryable: !fatal });
+              setOpen(true);
+            }
+          })
+          .finally(() => {
+            running = false;
+          });
+      };
+
+      packActions.current.set(id, { retry: run, cancel });
+      setUploads((prev) => [
+        ...prev,
+        {
+          id,
+          filename: request.name,
+          size: pack.size,
+          progress: 0,
+          queued: true,
+          pack: { completed: 0, transferred: 0, total: request.files.length },
+        },
+      ]);
+      run();
+      return id;
+    },
+    [pumpQueue, pushNotification, queryClient],
+  );
+
+  const retryUpload = useCallback((id: string) => packActions.current.get(id)?.retry(), []);
+
   const runAction = useCallback((id: string) => {
     const handler = actionHandlers.current.get(id);
     actionHandlers.current.delete(id);
@@ -257,6 +386,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const cancelUpload = useCallback((id: string) => {
+    const pack = packActions.current.get(id);
+    if (pack) {
+      pack.cancel();
+      return;
+    }
     controllers.current.get(id)?.abort();
     // A still-queued upload has no in-flight request to abort, so drop it from
     // the queue and the visible list directly.
@@ -270,6 +404,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const cancelAllUploads = useCallback(() => {
     uploadQueue.current = [];
+    packActions.current.forEach((pack) => pack.cancel());
     controllers.current.forEach((c) => c.abort());
     controllers.current.clear();
     setUploads([]);
@@ -320,6 +455,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       unreadCount,
       inFlightCount: uploads.length,
       startUpload,
+      startPackUpload,
+      retryUpload,
       cancelUpload,
       cancelAllUploads,
       notify,
@@ -336,6 +473,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     notifications,
     open,
     startUpload,
+    startPackUpload,
+    retryUpload,
     cancelUpload,
     cancelAllUploads,
     notify,

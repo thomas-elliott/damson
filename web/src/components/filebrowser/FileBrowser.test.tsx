@@ -23,6 +23,7 @@ const FILES = [
 }));
 
 vi.mock("@/hooks/useDataQueries", () => ({
+  useVersionFiles: () => ({ data: undefined, loading: false }),
   useAssetDetail: () => ({
     data: {
       id: 7,
@@ -33,6 +34,10 @@ vi.mock("@/hooks/useDataQueries", () => ({
     },
     loading: false,
   }),
+}));
+
+vi.mock("@/components/notifications/NotificationProvider", () => ({
+  useNotifications: () => ({ startPackUpload: vi.fn(), cancelUpload: vi.fn(), notify: vi.fn() }),
 }));
 
 vi.mock("@/hooks/useMutations", () => {

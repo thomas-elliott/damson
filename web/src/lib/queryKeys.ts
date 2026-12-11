@@ -8,6 +8,8 @@ export const queryKeys = {
   asset: (id: number) => ["asset", id] as const,
   /** Every asset's detail and audit queries, for invalidating together. */
   anyAsset: ["asset"] as const,
+  versionFiles: (assetId: number, versionId: number | null) =>
+    ["asset", assetId, "version", versionId, "files"] as const,
   assetAudit: (id: number) => ["asset", id, "audit"] as const,
   assetFacets: ["assetFacets"] as const,
   tags: ["tags"] as const,

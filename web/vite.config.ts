@@ -15,6 +15,7 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src"),
     },
   },
+  optimizeDeps: { include: ["hash-wasm"] },
   build: {
     outDir: "static",
     emptyOutDir: true,

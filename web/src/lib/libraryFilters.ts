@@ -9,6 +9,7 @@ export const LICENCE_STATUSES: { value: LicenceStatus; label: string }[] = [
 
 export const PACKAGE_KINDS: { value: string; label: string }[] = [
   { value: "unitypackage", label: "Unity package" },
+  { value: "custom", label: "Custom pack" },
   { value: "loose", label: "Loose file" },
   { value: "zip", label: "Zip archive" },
 ];

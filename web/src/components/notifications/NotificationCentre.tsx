@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import {
   AlertCircle,
   AlertTriangle,
@@ -33,6 +34,8 @@ import {
 type TabKey = "uploads" | "unread" | "read";
 
 function uploadStatusLine(u: Upload): string {
+  if (u.pack)
+    return `${u.pack.completed} of ${u.pack.total} files · ${formatBytes(u.pack.transferred)} / ${formatBytes(u.size)}`;
   if (u.queued) return `Queued · ${formatBytes(u.size)}`;
   if (u.phase === "hashing") return `Hashing · ${formatBytes(u.size)}`;
   return formatBytes(u.size);
@@ -46,6 +49,7 @@ export function NotificationCentre() {
     notifications,
     inFlightCount,
     cancelUpload,
+    retryUpload,
     cancelAllUploads,
     runAction,
     markRead,
@@ -53,14 +57,15 @@ export function NotificationCentre() {
     clearRead,
     clearUnread,
   } = useNotifications();
-  const [tab, setTab] = useState<TabKey>("unread");
+  const [tab, setTab] = useState<TabKey | null>(null);
 
   if (!open) return null;
 
   const unread = notifications.filter((n) => !n.read);
   const read = notifications.filter((n) => n.read);
   const showUploads = inFlightCount > 0;
-  const activeTab: TabKey = tab === "uploads" && !showUploads ? "unread" : tab;
+  const defaultTab = uploads.some((upload) => upload.error) ? "uploads" : "unread";
+  const activeTab = tab === "uploads" && !showUploads ? "unread" : (tab ?? defaultTab);
 
   return (
     <section
@@ -108,13 +113,25 @@ export function NotificationCentre() {
                     sub={
                       <span className="text-mono text-subtle-foreground">
                         {uploadStatusLine(u)}
+                        {u.error && (
+                          <span className="mt-1 block break-words text-destructive" role="status">
+                            {u.error}
+                          </span>
+                        )}
                       </span>
                     }
                     progress={u.progress * 100}
                     actions={
-                      <Button size="sm" variant="ghost" onClick={() => cancelUpload(u.id)}>
-                        Cancel
-                      </Button>
+                      <>
+                        {u.retryable && (
+                          <Button size="sm" variant="secondary" onClick={() => retryUpload(u.id)}>
+                            Retry
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => cancelUpload(u.id)}>
+                          Cancel
+                        </Button>
+                      </>
                     }
                   />
                 </li>
@@ -210,6 +227,11 @@ function NotificationRow({
       </div>
       {n.message && <span className="pl-6 text-label text-subtle-foreground">{n.message}</span>}
       <div className="flex gap-1.5 pl-6">
+        {n.href && (
+          <Link className="self-center text-ui font-medium text-foreground underline" to={n.href}>
+            Open pack
+          </Link>
+        )}
         {n.action && onAction && (
           <Button size="sm" variant="primary" onClick={() => onAction(n.id)}>
             {n.action.label}
