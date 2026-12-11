@@ -267,7 +267,7 @@ func chooseCover(ctx context.Context, deps Deps, jc *jobContext) error {
 	}
 	blob, err := deps.Storage.Get(ctx, storage.Blobs, key)
 	if err != nil {
-		slog.Warn("imports: fetch blob for thumbnail", "err", err, "object_key", jc.version.OriginalPackageObjectKey)
+		slog.Warn("imports: fetch blob for thumbnail", "err", err, "object_key", key)
 		return nil
 	}
 	defer blob.Close()
@@ -556,7 +556,8 @@ func detectPackLicence(ctx context.Context, deps Deps, jc *jobContext) error {
 	}
 	found, err := licence.DetectFile(ctx, deps.Storage, jc.packFiles)
 	if err != nil {
-		return &retryError{op: "read pack licence", err: err}
+		slog.Warn("imports: read pack licence", "import_id", jc.importID, "err", err)
+		return nil
 	}
 	if found == nil {
 		return nil

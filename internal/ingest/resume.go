@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/thomas-elliott/damson/internal/models"
 )
 
 // ResumeInFlight scans asset_imports for rows in a non-terminal stage and
@@ -13,6 +15,7 @@ import (
 // interrupted by a crash or a deploy, and to enqueue rows that predate River.
 // Rows whose source blob can't be located (e.g. the version row never received
 // an OriginalPackageObjectKey) are marked failed so they don't sit forever.
+// Custom packs have no original and are always re-enqueued.
 //
 // With the River enqueuer, re-enqueue is deduped by args so running this every
 // boot (and alongside the handler enqueue paths) is safe. The pipeline itself is
@@ -23,6 +26,7 @@ func ResumeInFlight(ctx context.Context, db *gorm.DB, enq Enqueuer) (int, error)
 		ImportID                 uint
 		LibraryID                uint
 		OriginalPackageObjectKey string
+		PackageKind              string
 	}
 	var rows []joined
 	err := db.WithContext(ctx).
@@ -30,7 +34,7 @@ func ResumeInFlight(ctx context.Context, db *gorm.DB, enq Enqueuer) (int, error)
 		Joins("JOIN assets a ON a.id = i.asset_id").
 		Joins("LEFT JOIN asset_versions v ON v.id = i.asset_version_id").
 		Where("i.stage NOT IN ?", []string{StageDone, StageFailed}).
-		Select("i.id AS import_id, a.library_id, v.original_package_object_key").
+		Select("i.id AS import_id, a.library_id, v.original_package_object_key, v.package_kind").
 		Order("i.id ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -39,7 +43,7 @@ func ResumeInFlight(ctx context.Context, db *gorm.DB, enq Enqueuer) (int, error)
 
 	enqueued := 0
 	for _, r := range rows {
-		if r.OriginalPackageObjectKey == "" {
+		if r.OriginalPackageObjectKey == "" && r.PackageKind != models.PackageKindCustom {
 			if err := MarkImportFailed(db.WithContext(ctx), r.ImportID, "server restart: source blob unavailable"); err != nil {
 				slog.Warn("resume: mark failed", "import_id", r.ImportID, "err", err)
 			}

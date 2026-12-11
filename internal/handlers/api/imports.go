@@ -275,11 +275,12 @@ func (h *Handler) postImportRetry(c *gin.Context) {
 	}
 
 	var sourceKey string
+	custom := verr == nil && version.PackageKind == models.PackageKindCustom
 	if verr == nil && version.PackageKind == models.PackageKindUnityPackage {
 		if version.HasDownloadableOriginal() {
 			sourceKey = version.OriginalPackageObjectKey
 		}
-	} else if verr == nil {
+	} else if verr == nil && !custom {
 		// Loose case: try the version's retained key first, then fall back
 		// to the first asset_file row.
 		if version.OriginalPackageObjectKey != "" {
@@ -293,7 +294,7 @@ func (h *Handler) postImportRetry(c *gin.Context) {
 			}
 		}
 	}
-	if sourceKey == "" {
+	if sourceKey == "" && !custom {
 		respond409(c, "no source blob to retry")
 		return
 	}
@@ -302,7 +303,7 @@ func (h *Handler) postImportRetry(c *gin.Context) {
 	err = h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		// Retry re-imports into the failed import's version — the pipeline
 		// re-extracts into it in place, so no new version row is created.
-		if version.OriginalPackageObjectKey == "" {
+		if version.OriginalPackageObjectKey == "" && !custom {
 			if err := tx.Model(&models.AssetVersion{}).
 				Where("id = ?", version.ID).
 				Update("original_package_object_key", sourceKey).Error; err != nil {
