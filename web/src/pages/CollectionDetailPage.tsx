@@ -138,6 +138,7 @@ export function CollectionDetailPage() {
                 key={`${page}/${pageSize}`}
                 assets={assets}
                 onOpen={(id) => navigate(`/library/${id}`)}
+                packageHref={(id) => `/library/${id}/package`}
                 density={settings?.grid_density_default}
               />
               <UrlPager

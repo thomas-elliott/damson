@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -617,6 +618,37 @@ func TestUpdatesAvailableFilterAgreesWithTheBadge(t *testing.T) {
 		}
 		if detail.UpdateAvailable != sp.want {
 			t.Errorf("detail view for %q = %v, want %v", sp.name, detail.UpdateAvailable, sp.want)
+		}
+	}
+}
+
+func TestGetAssets_AddedWithin(t *testing.T) {
+	h, db := newTestHandler(t)
+	u := seedUser(t, db, "t@example.com")
+	lib := seedLibraryForUser(t, db, u, "Personal")
+	now := time.Now().UTC()
+	seedAt := func(name string, created, uploaded time.Time) uint {
+		a := seedAssetWithFields(t, db, lib.ID, name, map[string]any{"created_at": created})
+		v := models.AssetVersion{AssetID: a.ID, ImportDate: uploaded}
+		if err := db.Create(&v).Error; err != nil {
+			t.Fatalf("seed version: %v", err)
+		}
+		return a.ID
+	}
+	seedAt("old", now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	recent := seedAt("recent", now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	newVersion := seedAt("old pack, new version", now.Add(-48*time.Hour), now.Add(-time.Hour))
+	reference := seedAssetWithFields(t, db, lib.ID, "no versions",
+		map[string]any{"created_at": now.Add(-3 * time.Hour)}).ID
+
+	r := setupRouter(h, u)
+	got := listAssetIDs(t, r, "/api/assets?added_within=24h")
+	if want := []uint{newVersion, recent, reference}; !slices.Equal(got, want) {
+		t.Fatalf("added_within=24h: got %v, want %v", got, want)
+	}
+	for _, bad := range []string{"soon", "-24h"} {
+		if got := listAssetIDs(t, r, "/api/assets?added_within="+bad); len(got) != 4 {
+			t.Fatalf("added_within=%s should be ignored, got %v", bad, got)
 		}
 	}
 }

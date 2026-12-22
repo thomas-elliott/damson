@@ -93,6 +93,7 @@ function describeFilters(
   }
   if (f.publisher) add("publisher", "Publisher", f.publisher);
   if (f.store) add("store", "Store", storeLabel(f.store));
+  if (f.added_within) add("added_within", "Uploaded", "Last 24 hours");
   if (f.released_after) {
     const preset = RELEASED_AFTER_PRESETS.find(
       (p) => yearsAgoISODate(p.years) === f.released_after,

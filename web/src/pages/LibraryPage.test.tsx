@@ -157,6 +157,26 @@ describe("LibraryPage arrow keys", () => {
   });
 });
 
+describe("LibraryPage recently uploaded", () => {
+  it("lists recent uploads above the first category and opens one without leaving Browse", async () => {
+    mount("/library");
+    const sections = screen.getAllByRole("region").map((el) => el.getAttribute("aria-label"));
+    expect(sections.slice(0, 2)).toEqual(["Recently uploaded", "2D"]);
+
+    await userEvent.click(screen.getByRole("button", { name: /^Asset 3/ }));
+    expect(screen.getByLabelText("location")).toHaveTextContent("/library/3");
+    expect(screen.getByRole("complementary", { name: "Details" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Recently uploaded" })).toBeInTheDocument();
+  });
+
+  it("leaves the section out when nothing is recent", () => {
+    library.total = 0;
+    mount("/library");
+    expect(screen.queryByRole("region", { name: "Recently uploaded" })).toBeNull();
+    expect(screen.getByRole("region", { name: "2D" })).toBeInTheDocument();
+  });
+});
+
 describe("LibraryPage paging", () => {
   it("asks for the first page at the default size", () => {
     library.total = 120;

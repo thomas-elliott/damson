@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { Check, Download, FolderTree, Package } from "lucide-react";
 
@@ -57,13 +57,16 @@ const RESULTS_CAP = 300;
 /**
  * The files of one asset: folder tree, file grid or list, and file detail. It
  * fills its container, and below 768px of container width the tree becomes a
- * drawer and the file detail covers the listing.
+ * drawer. The file detail lies over the right 380px of the nearest positioned
+ * ancestor, or all of it on a narrow screen, so opening one never moves the
+ * listing.
  */
 export function FileBrowser({
   assetId,
   initialVersionId,
   onExit,
   onStepPackage,
+  onPreviewOpenChange,
 }: {
   assetId: number;
   initialVersionId?: number;
@@ -71,6 +74,8 @@ export function FileBrowser({
   onExit?: () => void;
   /** The arrow keys step to the previous or next package while no file is open and no edit is in progress. */
   onStepPackage?: (delta: -1 | 1) => void;
+  /** Reports whether a file is open, so the page can hide what it covers. */
+  onPreviewOpenChange?: (open: boolean) => void;
 }) {
   const { data: asset, loading, reload } = useAssetDetail(assetId);
   const { startPackUpload, cancelUpload, notify } = useNotifications();
@@ -217,6 +222,12 @@ export function FileBrowser({
     });
   }, [addedNodes, byKey, listingFiles]);
   const openFile = !draft && openKey ? byKey.get(openKey) : undefined;
+  const previewOpen = !!openFile;
+  useLayoutEffect(() => {
+    if (!previewOpen) return;
+    onPreviewOpenChange?.(true);
+    return () => onPreviewOpenChange?.(false);
+  }, [previewOpen, onPreviewOpenChange]);
   const openIndex = openFile
     ? listingFiles.findIndex((f) => pathKey(f.dir, f.name) === openKey)
     : -1;
@@ -445,292 +456,293 @@ export function FileBrowser({
   }
 
   return (
-    <div className="@container/files relative flex h-full min-h-0">
-      {/* A column from 768px of container width; below it, a drawer over the
+    <>
+      <div className="@container/files relative flex h-full min-h-0">
+        {/* A column from 768px of container width; below it, a drawer over the
           listing that the toolbar's tree button opens. The drawer covers that
           button, so the backdrop and Escape close it. */}
-      {treeOpen && (
-        <div
-          aria-hidden
-          onClick={() => setTreeOpen(false)}
-          className="absolute inset-0 z-detail bg-black/40 @3xl/files:hidden"
-        />
-      )}
-      <div
-        className={cn(
-          "w-[260px] shrink-0 border-r border-border bg-card",
-          "@max-3xl/files:absolute @max-3xl/files:inset-y-0 @max-3xl/files:left-0 @max-3xl/files:z-detail @max-3xl/files:max-w-full @max-3xl/files:shadow-lg",
-          !treeOpen && "@max-3xl/files:hidden",
+        {treeOpen && (
+          <div
+            aria-hidden
+            onClick={() => setTreeOpen(false)}
+            className="absolute inset-0 z-detail bg-black/40 @3xl/files:hidden"
+          />
         )}
-      >
-        <FileTreeSidebar
-          assetName={asset.name}
-          assetIcon={<Package size={13} className="text-subtle-foreground" />}
-          query={query}
-          onQueryChange={setQuery}
-          tree={tree}
-          totalFiles={allFiles.length}
-          path={path}
-          onNavigate={navigate}
-          typeCounts={counts}
-          activeTypes={types}
-          onToggleType={toggleType}
-        />
-      </div>
+        <div
+          className={cn(
+            "w-[260px] shrink-0 border-r border-border bg-card",
+            "@max-3xl/files:absolute @max-3xl/files:inset-y-0 @max-3xl/files:left-0 @max-3xl/files:z-detail @max-3xl/files:max-w-full @max-3xl/files:shadow-lg",
+            !treeOpen && "@max-3xl/files:hidden",
+          )}
+        >
+          <FileTreeSidebar
+            assetName={asset.name}
+            assetIcon={<Package size={13} className="text-subtle-foreground" />}
+            query={query}
+            onQueryChange={setQuery}
+            tree={tree}
+            totalFiles={allFiles.length}
+            path={path}
+            onNavigate={navigate}
+            typeCounts={counts}
+            activeTypes={types}
+            onToggleType={toggleType}
+          />
+        </div>
 
-      <div className="relative flex min-w-0 flex-1 flex-col">
-        <FileBrowserToolbar
-          leading={
-            <IconButton
-              aria-label="Folders and search"
-              aria-expanded={treeOpen}
-              size="sm"
-              className="@3xl/files:hidden"
-              onClick={() => setTreeOpen((v) => !v)}
-            >
-              <FolderTree />
-            </IconButton>
-          }
-          assetName={asset.name}
-          path={path}
-          onNavigate={navigate}
-          count={resultsMode ? listingFiles.length : folders.length + listingFiles.length}
-          resultsMode={resultsMode}
-          query={query}
-          onClearResults={clearResults}
-          view={view}
-          onViewChange={setView}
-          activeTypes={[...types]}
-          onToggleType={toggleType}
-        />
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <FileBrowserToolbar
+            leading={
+              <IconButton
+                aria-label="Folders and search"
+                aria-expanded={treeOpen}
+                size="sm"
+                className="@3xl/files:hidden"
+                onClick={() => setTreeOpen((v) => !v)}
+              >
+                <FolderTree />
+              </IconButton>
+            }
+            assetName={asset.name}
+            path={path}
+            onNavigate={navigate}
+            count={resultsMode ? listingFiles.length : folders.length + listingFiles.length}
+            resultsMode={resultsMode}
+            query={query}
+            onClearResults={clearResults}
+            view={view}
+            onViewChange={setView}
+            activeTypes={[...types]}
+            onToggleType={toggleType}
+          />
 
-        {customPack && (
-          <Toolbar className="flex-wrap gap-2">
-            <Select
-              disabled={!!draft}
-              value={String(activeVersion?.id ?? "")}
-              onValueChange={(value) => {
-                setVersionId(Number(value) === asset.current_version_id ? null : Number(value));
-                setPath(null);
-                resetSelection();
-              }}
-            >
-              <SelectTrigger aria-label="Pack version" className="min-w-0">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {asset.versions.map((version, index) => (
-                  <SelectItem key={version.id} value={String(version.id)}>
-                    {version.version_label ||
-                      version.store_version ||
-                      `Version ${asset.versions.length - index}`}
-                    {version.is_current ? " (current)" : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {!draft && activeVersion?.package_kind === "custom" && (
-              <>
+          {customPack && (
+            <Toolbar className="flex-wrap gap-2">
+              <Select
+                disabled={!!draft}
+                value={String(activeVersion?.id ?? "")}
+                onValueChange={(value) => {
+                  setVersionId(Number(value) === asset.current_version_id ? null : Number(value));
+                  setPath(null);
+                  resetSelection();
+                }}
+              >
+                <SelectTrigger aria-label="Pack version" className="min-w-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {asset.versions.map((version, index) => (
+                    <SelectItem key={version.id} value={String(version.id)}>
+                      {version.version_label ||
+                        version.store_version ||
+                        `Version ${asset.versions.length - index}`}
+                      {version.is_current ? " (current)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {!draft && activeVersion?.package_kind === "custom" && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    leadingIcon={<Download size={14} />}
+                    disabled={downloading}
+                    onClick={() => void download()}
+                  >
+                    Download pack
+                  </Button>
+                  {!historical && (
+                    <Button size="sm" variant="secondary" onClick={startEdit}>
+                      Edit files
+                    </Button>
+                  )}
+                </>
+              )}
+            </Toolbar>
+          )}
+          {draft && (
+            <div className="space-y-2 border-b border-border px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="secondary" disabled={!!uploadId} onClick={openAddFiles}>
+                  Add files
+                </Button>
+                <span className="text-label text-muted-foreground">
+                  Destination {targetFolder.join("/") || "Pack root"}
+                </span>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={!selected.size || !!uploadId}
+                  onClick={removeSelected}
+                >
+                  Remove selected
+                </Button>
+              </div>
+              <p className="text-label text-muted-foreground" role="status">
+                {draft.additions.length} to add · {draft.removals.size} to remove
+              </p>
+              {(editError || conflict) && (
+                <p className="break-words text-ui text-destructive" role="alert">
+                  {conflict
+                    ? `File path conflicts with ${conflict}. Remove the existing file or discard the addition.`
+                    : editError}
+                </p>
+              )}
+              {draft.base !== asset.current_version_id && asset.current_version_id != null && (
                 <Button
                   size="sm"
                   variant="secondary"
-                  leadingIcon={<Download size={14} />}
-                  disabled={downloading}
-                  onClick={() => void download()}
+                  onClick={() => {
+                    setDraft({
+                      ...draft,
+                      base: asset.current_version_id!,
+                      files: asset.files,
+                      removals: new Set(),
+                    });
+                    setEditError("Review the latest files and select any removals again.");
+                    resetSelection();
+                  }}
+                  disabled={!!uploadId}
                 >
-                  Download pack
-                </Button>
-                {!historical && (
-                  <Button size="sm" variant="secondary" onClick={startEdit}>
-                    Edit files
-                  </Button>
-                )}
-              </>
-            )}
-          </Toolbar>
-        )}
-        {draft && (
-          <div className="space-y-2 border-b border-border px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="secondary" disabled={!!uploadId} onClick={openAddFiles}>
-                Add files
-              </Button>
-              <span className="text-label text-muted-foreground">
-                Destination {targetFolder.join("/") || "Pack root"}
-              </span>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={!selected.size || !!uploadId}
-                onClick={removeSelected}
-              >
-                Remove selected
-              </Button>
-            </div>
-            <p className="text-label text-muted-foreground" role="status">
-              {draft.additions.length} to add · {draft.removals.size} to remove
-            </p>
-            {(editError || conflict) && (
-              <p className="break-words text-ui text-destructive" role="alert">
-                {conflict
-                  ? `File path conflicts with ${conflict}. Remove the existing file or discard the addition.`
-                  : editError}
-              </p>
-            )}
-            {draft.base !== asset.current_version_id && asset.current_version_id != null && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setDraft({
-                    ...draft,
-                    base: asset.current_version_id!,
-                    files: asset.files,
-                    removals: new Set(),
-                  });
-                  setEditError("Review the latest files and select any removals again.");
-                  resetSelection();
-                }}
-                disabled={!!uploadId}
-              >
-                Review latest version
-              </Button>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {uploadId ? (
-                <Button size="sm" variant="ghost" onClick={() => cancelUpload(uploadId)}>
-                  Cancel upload
-                </Button>
-              ) : (
-                <Button size="sm" variant="ghost" onClick={cancelEdit}>
-                  Cancel
+                  Review latest version
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={
-                  !!uploadId ||
-                  !!conflict ||
-                  draft.base !== asset.current_version_id ||
-                  (!draft.additions.length && !draft.removals.size) ||
-                  draft.files.length - draft.removals.size + draft.additions.length < 1
-                }
-                onClick={save}
-              >
-                {uploadId ? "Saving…" : "Save as new version"}
-              </Button>
-            </div>
-          </div>
-        )}
-        <div {...getRootProps({ className: "relative min-h-0 flex-1 overflow-auto p-3.5" })}>
-          {draft && <input {...getInputProps()} />}
-          {draft && <DropOverlay active={isDragActive} />}
-          {historical && versionFiles.failed ? (
-            <ErrorState title="Couldn't load version files" onRetry={versionFiles.reload} />
-          ) : historical && versionFiles.loading ? (
-            <LoadingState />
-          ) : draft ? (
-            <PackEditList
-              folders={folders}
-              files={[...listingFiles, ...replacements]}
-              selected={selected}
-              removals={draft.removals}
-              disabled={!!uploadId}
-              onOpenFolder={(name) => navigate([...path, name])}
-              onSelect={toggleSelect}
-              onUndo={(id) =>
-                setDraft({
-                  ...draft,
-                  removals: new Set([...draft.removals].filter((item) => item !== id)),
-                })
-              }
-              onDiscard={(id) =>
-                setDraft({
-                  ...draft,
-                  additions: draft.additions.filter((_, index) => -index - 1 !== id),
-                })
-              }
-            />
-          ) : folders.length === 0 && listingFiles.length === 0 ? (
-            <div className="grid h-full place-items-center text-center">
-              <div>
-                <div className="text-ui text-muted-foreground">
-                  {resultsMode
-                    ? "No files match"
-                    : path.length === 0
-                      ? "No files in this pack"
-                      : "This folder is empty"}
-                </div>
-                <div className="mt-1 text-label text-faint-foreground">
-                  {resultsMode
-                    ? "Try a different search or clear the file-type filter."
-                    : path.length === 0
-                      ? "This asset has no files to show."
-                      : "Navigate up to find files."}
-                </div>
+              <div className="flex flex-wrap gap-2">
+                {uploadId ? (
+                  <Button size="sm" variant="ghost" onClick={() => cancelUpload(uploadId)}>
+                    Cancel upload
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" onClick={cancelEdit}>
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={
+                    !!uploadId ||
+                    !!conflict ||
+                    draft.base !== asset.current_version_id ||
+                    (!draft.additions.length && !draft.removals.size) ||
+                    draft.files.length - draft.removals.size + draft.additions.length < 1
+                  }
+                  onClick={save}
+                >
+                  {uploadId ? "Saving…" : "Save as new version"}
+                </Button>
               </div>
             </div>
-          ) : view === "grid" ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
-              {folders.map((folder) => (
-                <FolderCard
-                  key={`f/${folder.name}`}
-                  name={folder.name}
-                  count={countFiles(folder)}
-                  onOpen={() => navigate([...path, folder.name])}
-                />
-              ))}
-              {listingFiles.map((file) => {
-                const key = pathKey(file.dir, file.name);
-                return (
-                  <BrowserFileCard
-                    key={key}
-                    file={file}
-                    selected={selected.has(key)}
-                    open={openKey === key}
-                    pathLabel={resultsMode ? file.dir.join("/") : undefined}
-                    onOpen={() => open(file)}
-                    onSelect={() => toggleSelect(file)}
+          )}
+          <div {...getRootProps({ className: "relative min-h-0 flex-1 overflow-auto p-3.5" })}>
+            {draft && <input {...getInputProps()} />}
+            {draft && <DropOverlay active={isDragActive} />}
+            {historical && versionFiles.failed ? (
+              <ErrorState title="Couldn't load version files" onRetry={versionFiles.reload} />
+            ) : historical && versionFiles.loading ? (
+              <LoadingState />
+            ) : draft ? (
+              <PackEditList
+                folders={folders}
+                files={[...listingFiles, ...replacements]}
+                selected={selected}
+                removals={draft.removals}
+                disabled={!!uploadId}
+                onOpenFolder={(name) => navigate([...path, name])}
+                onSelect={toggleSelect}
+                onUndo={(id) =>
+                  setDraft({
+                    ...draft,
+                    removals: new Set([...draft.removals].filter((item) => item !== id)),
+                  })
+                }
+                onDiscard={(id) =>
+                  setDraft({
+                    ...draft,
+                    additions: draft.additions.filter((_, index) => -index - 1 !== id),
+                  })
+                }
+              />
+            ) : folders.length === 0 && listingFiles.length === 0 ? (
+              <div className="grid h-full place-items-center text-center">
+                <div>
+                  <div className="text-ui text-muted-foreground">
+                    {resultsMode
+                      ? "No files match"
+                      : path.length === 0
+                        ? "No files in this pack"
+                        : "This folder is empty"}
+                  </div>
+                  <div className="mt-1 text-label text-faint-foreground">
+                    {resultsMode
+                      ? "Try a different search or clear the file-type filter."
+                      : path.length === 0
+                        ? "This asset has no files to show."
+                        : "Navigate up to find files."}
+                  </div>
+                </div>
+              </div>
+            ) : view === "grid" ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
+                {folders.map((folder) => (
+                  <FolderCard
+                    key={`f/${folder.name}`}
+                    name={folder.name}
+                    count={countFiles(folder)}
+                    onOpen={() => navigate([...path, folder.name])}
                   />
-                );
-              })}
-            </div>
-          ) : (
-            <FileBrowserList
-              folders={resultsMode ? [] : folders}
-              files={listingFiles}
-              showPath={resultsMode}
-              selected={selected}
-              onOpenFolder={(name) => navigate([...path, name])}
-              onOpenFile={(file) => open(file)}
-              onSelectFile={(file) => toggleSelect(file)}
+                ))}
+                {listingFiles.map((file) => {
+                  const key = pathKey(file.dir, file.name);
+                  return (
+                    <BrowserFileCard
+                      key={key}
+                      file={file}
+                      selected={selected.has(key)}
+                      open={openKey === key}
+                      pathLabel={resultsMode ? file.dir.join("/") : undefined}
+                      onOpen={() => open(file)}
+                      onSelect={() => toggleSelect(file)}
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              <FileBrowserList
+                folders={resultsMode ? [] : folders}
+                files={listingFiles}
+                showPath={resultsMode}
+                selected={selected}
+                onOpenFolder={(name) => navigate([...path, name])}
+                onOpenFile={(file) => open(file)}
+                onSelectFile={(file) => toggleSelect(file)}
+              />
+            )}
+            {truncated && (
+              <div className="mt-3 text-center text-label text-faint-foreground">
+                Showing the first {RESULTS_CAP} matches — refine your search to narrow the results.
+              </div>
+            )}
+          </div>
+
+          {!draft && !historical && (
+            <FileSelectionBar
+              count={selected.size}
+              onClear={() => setSelected(new Set())}
+              onCreateSubset={createSubset}
             />
           )}
-          {truncated && (
-            <div className="mt-3 text-center text-label text-faint-foreground">
-              Showing the first {RESULTS_CAP} matches — refine your search to narrow the results.
+
+          {saved && (
+            <div className="absolute bottom-4 left-1/2 z-selbar flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-popover px-3.5 py-1.5 text-ui text-foreground shadow-lg">
+              <Check size={13} className="text-success" /> Subset version created
             </div>
           )}
         </div>
-
-        {!draft && !historical && (
-          <FileSelectionBar
-            count={selected.size}
-            onClear={() => setSelected(new Set())}
-            onCreateSubset={createSubset}
-          />
-        )}
-
-        {saved && (
-          <div className="absolute bottom-4 left-1/2 z-selbar flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-popover px-3.5 py-1.5 text-ui text-foreground shadow-lg">
-            <Check size={13} className="text-success" /> Subset version created
-          </div>
-        )}
       </div>
-
       {openFile && (
-        <div className="w-[380px] shrink-0 @max-3xl/files:absolute @max-3xl/files:inset-0 @max-3xl/files:z-detail @max-3xl/files:w-full">
+        <div className="absolute inset-y-0 right-0 z-detail w-full lg:w-[380px]">
           <FileDetailPanel
             assetName={asset.name}
             node={openFile}
@@ -757,7 +769,7 @@ export function FileBrowser({
           />
         </div>
       )}
-    </div>
+    </>
   );
 }
 

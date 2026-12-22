@@ -33,11 +33,13 @@ import {
   type AssetFilters,
   type AssetRow,
 } from "@/hooks/useDataQueries";
+import { useDoubleClickAsset } from "@/hooks/useDoubleClickAsset";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import {
   activeFilterCount,
   parseAssetFilters,
   parsePaging,
+  RECENT_UPLOAD_WINDOW,
   withPage,
   withoutFilters,
   withoutPaging,
@@ -53,6 +55,7 @@ import {
 import { LibraryBrowse } from "@/components/LibraryBrowse";
 
 const EVERYTHING_URL = "/library?view=everything";
+const RECENT_LIMIT = 12;
 
 export function LibraryPage() {
   const { data: me } = useMe();
@@ -72,7 +75,7 @@ export function LibraryPage() {
   const [categoryId, child] = (search.get("category") ?? "").split("/");
   const category = LIBRARY_CATEGORIES.find((item) => item.id === categoryId);
   const browse =
-    assetId == null &&
+    (assetId == null || search.get("view") === "browse") &&
     !narrowed &&
     search.get("view") !== "everything" &&
     !filters.sort &&
@@ -87,6 +90,15 @@ export function LibraryPage() {
     : filters;
   const [tagsOpen, setTagsOpen] = useState(false);
   const [panelWidth, setPanelWidth] = useState(0);
+
+  const recent = useAssets(
+    { added_within: RECENT_UPLOAD_WINDOW },
+    hasLibrary && browse && !category,
+    {
+      limit: RECENT_LIMIT,
+      offset: 0,
+    },
+  );
 
   const { page, pageSize } = useMemo(() => parsePaging(search), [search]);
   const {
@@ -158,9 +170,10 @@ export function LibraryPage() {
   };
   // The package page carries the library query, so its next and previous walk
   // these results and its Back returns to them.
-  const onOpenPackage = (id: number) => {
-    navigate(`/library/${id}/package${suffix}`);
-  };
+  const packageHref = (id: number) => `/library/${id}/package${suffix}`;
+  const onOpenPackage = (id: number) => navigate(packageHref(id));
+  const doubleClickProps = useDoubleClickAsset(onOpenPackage);
+  const onOpenRecent = (id: number) => navigate(`/library/${id}?view=browse`);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -240,6 +253,15 @@ export function LibraryPage() {
   if (!me) return null;
 
   const lib = me.current_library;
+  const detailPanel = (
+    <AssetDetailPanel
+      assetId={assetId}
+      onClose={onCloseDetail}
+      onOpenPackage={onOpenPackage}
+      besideGrid
+      onReservedWidthChange={setPanelWidth}
+    />
+  );
 
   return (
     <Shell
@@ -303,17 +325,37 @@ export function LibraryPage() {
             {(showCategories || category) && index.failed ? (
               <ErrorState title="Couldn't load categories" onRetry={index.reload} />
             ) : showCategories ? (
-              index.loading ? (
+              index.loading || (!category && recent.loading) ? (
                 <LoadingState />
               ) : (
-                <LibraryBrowse entries={index.data} category={category} />
+                <div
+                  className="relative flex min-h-0 flex-1 flex-col overflow-x-clip"
+                  {...doubleClickProps}
+                >
+                  <LibraryBrowse
+                    entries={index.data}
+                    category={category}
+                    recent={{
+                      assets: recent.data,
+                      total: recent.total,
+                      selectedId: assetId,
+                      onOpen: onOpenRecent,
+                      packageHref,
+                    }}
+                    reservedRight={panelWidth}
+                  />
+                  {detailPanel}
+                </div>
               )
             ) : (
               <>
                 <ActiveFilterChips filters={filters} />
                 {/* Keep the overlays between the toolbar and the pager. Clip the
                 panel's entrance at the grid edge to prevent sideways scrolling. */}
-                <div className="relative flex min-h-0 flex-1 flex-col overflow-x-clip">
+                <div
+                  className="relative flex min-h-0 flex-1 flex-col overflow-x-clip"
+                  {...doubleClickProps}
+                >
                   {/* Assets wait for the settings so the grid first draws them at the
                 library's density; if the settings fail it draws at medium. The
                 error and the empty library need no density, so they do not wait. */}
@@ -349,6 +391,7 @@ export function LibraryPage() {
                       assets={assets}
                       reservedRight={panelWidth}
                       onOpen={onOpenAsset}
+                      packageHref={packageHref}
                       selectedId={assetId}
                       selectedIds={selectedIds}
                       onToggleSelect={toggleSelect}
@@ -359,13 +402,7 @@ export function LibraryPage() {
                   {selectedList.length > 0 && (
                     <BulkAssetBar assetIds={selectedList} onClear={clearSelection} />
                   )}
-                  <AssetDetailPanel
-                    assetId={assetId}
-                    onClose={onCloseDetail}
-                    onOpenPackage={onOpenPackage}
-                    besideGrid
-                    onReservedWidthChange={setPanelWidth}
-                  />
+                  {detailPanel}
                 </div>
                 {!loading && (
                   <UrlPager

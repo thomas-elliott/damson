@@ -69,12 +69,13 @@ type assetListFilters struct {
 	NeedsReview     *bool    // unreviewed-only when true
 	StoreDeprecated *bool    // store_deprecated matches this when set
 	PackageKind     string
-	Publisher       string     // exact publisher match
-	Store           string     // exact store match
-	ReleasedAfter   *time.Time // released_at >= this instant
-	UpdatesOnly     bool       // latest_store_version is newer than every version held
-	NotDownloaded   bool       // a reference asset with no path
-	Sort            string     // created_desc (default) | released_desc | released_asc | name_asc | relevance
+	Publisher       string        // exact publisher match
+	Store           string        // exact store match
+	ReleasedAfter   *time.Time    // released_at >= this instant
+	AddedWithin     time.Duration // added, or given a new version, this recently
+	UpdatesOnly     bool          // latest_store_version is newer than every version held
+	NotDownloaded   bool          // a reference asset with no path
+	Sort            string        // created_desc (default) | released_desc | released_asc | name_asc | relevance
 }
 
 // isEmpty reports whether no filter or sort is set.
@@ -116,11 +117,15 @@ var assetSortColumns = map[string]string{
 
 const defaultAssetSort = "created_desc"
 
+const latestUploadSQL = `GREATEST(a.created_at,
+	(SELECT MAX(uv.import_date) FROM asset_versions uv WHERE uv.asset_id = a.id))`
+
 // assetOrder resolves the filters' sort, falling back to the default for
 // anything unrecognised. relevance, with a query, puts an exact name match
 // first, then names starting with the query, then the rest by text rank, so a
 // first page of matches always holds the asset named what was typed. Without a
-// query it is the default.
+// query it is the default. AddedWithin with no sort puts the latest upload
+// first.
 func assetOrder(f assetListFilters) clause.OrderBy {
 	if f.Sort == "relevance" && f.Query != "" {
 		return clause.OrderBy{Expression: clause.Expr{
@@ -130,6 +135,9 @@ func assetOrder(f assetListFilters) clause.OrderBy {
 			Vars:               []any{f.Query, escapeLikePattern(f.Query) + "%", buildPrefixTsQuery(f.Query)},
 			WithoutParentheses: true,
 		}}
+	}
+	if f.Sort == "" && f.AddedWithin > 0 {
+		return clause.OrderBy{Expression: clause.Expr{SQL: latestUploadSQL + " DESC, a.id DESC"}}
 	}
 	order, ok := assetSortColumns[f.Sort]
 	if !ok {
@@ -156,6 +164,9 @@ func parseAssetFilters(c *gin.Context) assetListFilters {
 	}
 	if s := c.Query("not_downloaded"); s == "true" || s == "1" {
 		f.NotDownloaded = true
+	}
+	if d, err := time.ParseDuration(strings.TrimSpace(c.Query("added_within"))); err == nil && d > 0 {
+		f.AddedWithin = d
 	}
 	if s := strings.TrimSpace(c.Query("released_after")); s != "" {
 		for _, layout := range []string{time.RFC3339, "2006-01-02"} {
@@ -271,6 +282,9 @@ func (h *Handler) applyAssetFilters(db *gorm.DB, libID uint, f assetListFilters)
 	}
 	if f.ReleasedAfter != nil {
 		q = q.Where("a.released_at >= ?", *f.ReleasedAfter)
+	}
+	if f.AddedWithin > 0 {
+		q = q.Where(latestUploadSQL+" >= ?", time.Now().UTC().Add(-f.AddedWithin))
 	}
 	if f.UpdatesOnly {
 		q = q.Where(updatesAvailableSQL())

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, UploadAbortedError } from "@/api";
@@ -28,7 +29,9 @@ function render() {
   return renderHook(() => useNotifications(), {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>
-        <NotificationProvider>{children}</NotificationProvider>
+        <MemoryRouter>
+          <NotificationProvider>{children}</NotificationProvider>
+        </MemoryRouter>
       </QueryClientProvider>
     ),
   });

@@ -35,8 +35,7 @@ import { AssetAuditSection, VersionRow } from "./VersionRow";
 const linkClass = "truncate text-primary-text hover:underline";
 
 /**
- * Everything about one asset except its files: the package page's left column,
- * or the whole page for a reference asset, which has no files.
+ * Everything about one asset except its files: the package page's Details pane.
  */
 export function PackageSummary({
   asset,

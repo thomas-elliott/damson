@@ -49,6 +49,23 @@ test.describe("Package page", () => {
       files.getByRole("toolbar").getByRole("button", { name: "Assets" }),
     ).toHaveAttribute("aria-current", "page");
     await expect(files.getByText("E2EFixture.txt")).toBeVisible();
+    const details = page.getByRole("region", { name: "Details", exact: true });
+    const preview = page.getByRole("complementary", { name: "File details" });
+    const file = files.getByText("E2EFixture.txt").first();
+    // Either side of the width where the folder tree gets a column of its own.
+    for (const width of [1280, 1100]) {
+      await page.setViewportSize({ width, height: 720 });
+      const detailsBox = await details.boundingBox();
+      const fileBox = await file.boundingBox();
+      await file.click();
+      await expect(preview).toBeVisible();
+      await expect(details).toBeHidden();
+      expect(await preview.boundingBox()).toEqual(detailsBox);
+      expect(await file.boundingBox()).toEqual(fileBox);
+      await page.keyboard.press("Escape");
+      await expect(preview).toBeHidden();
+      await expect(details).toBeVisible();
+    }
     // The only asset in the results has nowhere to step to.
     await expect(page.getByText("1 of 1")).toBeVisible();
     await expect(page.getByRole("button", { name: "Next package" })).toBeDisabled();
@@ -86,6 +103,9 @@ test.describe("Package page", () => {
     await expect(page.getByText("25 of 26")).toBeVisible();
     // A reference asset's page leads with where it is.
     await expect(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    const files = page.getByRole("region", { name: "Files" });
+    await expect(files.getByText("No files stored in Damson")).toBeVisible();
+    await expect(files.getByText("/library/ref-25")).toBeVisible();
 
     await page.getByRole("button", { name: "Next package" }).click();
     await expect(heading).toHaveText("ref 26");
@@ -118,13 +138,22 @@ test.describe("Package page", () => {
     await installSession(page, session);
     await page.goto(`/library/${asset_id}/package`);
 
-    // The columns stack: the files follow the summary, at the screen's width.
     const files = page.getByRole("region", { name: "Files" });
-    const file = files.getByText("E2EFixture.txt");
-    await file.scrollIntoViewIfNeeded();
-    await expect(file).toBeInViewport();
+    const details = page.getByRole("region", { name: "Details" });
+    await expect(files.getByText("E2EFixture.txt")).toBeInViewport();
+    await expect(details).toBeHidden();
+    await page.getByRole("radio", { name: "Details" }).click();
+    await expect(details.getByRole("button", { name: "Download original" })).toBeInViewport();
+    await expect(files).toBeHidden();
+    await page.getByRole("radio", { name: "Files" }).click();
     const box = await files.boundingBox();
     expect(box && box.x + box.width).toBeLessThanOrEqual(400);
+
+    await files.getByText("E2EFixture.txt").click();
+    const preview = page.getByRole("complementary", { name: "File details" });
+    expect((await preview.boundingBox())?.width).toBe(box?.width);
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
 
     // The folder tree is a drawer behind a toggle.
     const search = page.getByPlaceholder("Search files in this pack…");
@@ -134,5 +163,11 @@ test.describe("Package page", () => {
     // It covers its own toggle, so Escape closes it.
     await page.keyboard.press("Escape");
     await expect(search).toBeHidden();
+
+    const reference = await createReferenceAsset(request, session, "elsewhere");
+    await page.goto(`/library/${reference.asset_id}/package`);
+    await expect(details.getByRole("button", { name: "Copy path" })).toBeInViewport();
+    await page.getByRole("radio", { name: "Files" }).click();
+    await expect(files.getByText("No files stored in Damson")).toBeInViewport();
   });
 });

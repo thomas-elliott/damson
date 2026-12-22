@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, waitFor, within } from "storybook/test";
+import { MemoryRouter } from "react-router";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 
 import { DetailPanel } from "@/design-system";
 import type { AssetRow } from "@/hooks/useDataQueries";
@@ -12,9 +13,11 @@ const meta: Meta<typeof AssetGrid> = {
   parameters: { layout: "fullscreen" },
   decorators: [
     (Story) => (
-      <div className="h-[600px] w-full bg-background">
-        <Story />
-      </div>
+      <MemoryRouter>
+        <div className="h-[600px] w-full bg-background">
+          <Story />
+        </div>
+      </MemoryRouter>
     ),
   ],
 };
@@ -54,6 +57,27 @@ export const WithReferenceAsset: Story = {
     ).toBeInTheDocument();
     await expect(canvas.queryByText("Reference")).not.toBeInTheDocument();
     await expect(canvas.queryByText("0 B")).not.toBeInTheDocument();
+  },
+};
+
+/** Hover or focus shows the bulk-select checkbox and the link to the package page. */
+export const CardControls: Story = {
+  args: {
+    assets: [STORED, REFERENCE],
+    selectedIds: new Set([REFERENCE.id]),
+    onToggleSelect: () => {},
+    packageHref: (id) => `/library/${id}/package`,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const link = await canvas.findByRole("link", {
+      name: "Open POLYGON - Fantasy Kingdom package page",
+    });
+    await userEvent.tab();
+    await userEvent.tab();
+    await expect(link).toHaveFocus();
+    await waitFor(() => expect(link).toBeVisible());
+    await expect(link).toHaveAttribute("href", "/library/1/package");
   },
 };
 

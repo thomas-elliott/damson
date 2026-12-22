@@ -61,6 +61,9 @@ test.describe("Asset import", () => {
 
       const response = await importResponse;
       expect(response.status()).toBe(202);
+      const uploads = page.getByRole("dialog", { name: "Uploads" });
+      await expect(uploads.getByText("Everything has uploaded.")).toBeVisible();
+      await uploads.getByRole("button", { name: "Done" }).click();
 
       // DropZone invalidates the assets query on upload completion. The
       // placeholder asset shows up immediately because the stub row was

@@ -1,5 +1,8 @@
 import type { AssetFilters, AssetSort, LicenceStatus } from "@/hooks/useDataQueries";
 
+/** How far back "recently uploaded" reaches, as the API's `added_within` takes it. */
+export const RECENT_UPLOAD_WINDOW = "24h";
+
 export const LICENCE_STATUSES: { value: LicenceStatus; label: string }[] = [
   { value: "ok", label: "Compliant" },
   { value: "warn", label: "Review" },
@@ -58,6 +61,7 @@ export function parseAssetFilters(search: URLSearchParams): AssetFilters {
   if (store) f.store = store;
   const releasedAfter = search.get("released_after");
   if (releasedAfter) f.released_after = releasedAfter;
+  if (search.get("added_within") === RECENT_UPLOAD_WINDOW) f.added_within = RECENT_UPLOAD_WINDOW;
   const updates = search.get("updates_available");
   if (updates === "true") f.updates_available = true;
   if (search.get("not_downloaded") === "true") f.not_downloaded = true;

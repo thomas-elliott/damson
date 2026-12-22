@@ -40,7 +40,7 @@ action whole on screen at 400px), an upload from the Library Add dialog via the 
 as a placeholder, an invited member signing in straight into the team's library, the package page
 (opened from the quick look onto a pack's files inside its lone root folder, Back to the results,
 next and previous across a library page boundary by button and arrow
-key, a reference asset's page, and the stacked layout at 400px), tag and licence edits surviving a
+key, a reference asset's page, and the Files and Details switch at 400px), tag and licence edits surviving a
 reload (a licence edit, made on the package page, also clearing its review), the OIDC callback and
 sign-out, project pins (finding an asset past the first page or by its exact name behind newer
 matches, choosing a version, changing a pinned version and its audit row, the unpin confirm, the
@@ -48,8 +48,9 @@ asset link), collection add/remove and paging, search, sysadmin gating of the au
 both audit pages (reload, back/forward, reset on search and scope, a search reaching a later page),
 and library settings surviving a reload. The custom pack flow covers mixed drops, tag
 selection, cancelling or uploading separately, editing, opening a project-pinned version and
-downloading ZIPs of both saved versions. A mixed-size pack test checks the shared transfer limit
-and resumes a 256 MiB file after a failed chunk and navigation to Projects.
+downloading ZIPs of both saved versions. A double-click opens the package page from Recently
+uploaded and from the grid. A mixed-size pack test checks the shared transfer limit
+and resumes a 256 MiB file from the uploads dialog after a failed chunk and navigation to Projects.
 
 Not covered:
 

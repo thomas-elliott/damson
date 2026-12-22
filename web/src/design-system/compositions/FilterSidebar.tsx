@@ -6,14 +6,18 @@ import { ScrollArea } from "@/design-system/primitives/ScrollArea";
 export interface FilterSidebarProps extends HTMLAttributes<HTMLElement> {
   /** Stuck to the top — typically SearchInput or similar. */
   header?: ReactNode;
-  /** Stuck to the bottom — typically actions, summary. */
+  /**
+   * Stuck to the bottom, such as a Section that must stay in reach. It brings its
+   * own padding, and scrolls by itself past half the sidebar's height.
+   */
   footer?: ReactNode;
   children: ReactNode;
 }
 
 /**
  * Frame for a scrollable filter/nav sidebar: sticky header on top (search
- * box, library switcher), scrollable body of Sections, optional footer.
+ * box, library switcher), scrollable body of Sections, optional footer. The body
+ * scrolls only vertically, so long labels have to truncate or wrap.
  */
 export function FilterSidebar({
   className,
@@ -25,10 +29,12 @@ export function FilterSidebar({
   return (
     <aside className={cn("flex h-full flex-col", className)} aria-label="Filters" {...props}>
       {header && <div className="shrink-0 border-b border-border px-3 py-2">{header}</div>}
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className="min-h-0 flex-1 [&_[data-radix-scroll-area-viewport]>div]:block!">
         <div className="py-1">{children}</div>
       </ScrollArea>
-      {footer && <div className="shrink-0 border-t border-border px-3 py-2">{footer}</div>}
+      {footer && (
+        <div className="max-h-1/2 shrink-0 overflow-y-auto border-t border-border">{footer}</div>
+      )}
     </aside>
   );
 }

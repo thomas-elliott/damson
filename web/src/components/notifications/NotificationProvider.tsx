@@ -23,6 +23,7 @@ import { setNotifier } from "@/lib/notificationBridge";
 import { queryKeys } from "@/lib/queryKeys";
 
 import { NotificationCentre } from "./NotificationCentre";
+import { UploadsDialog } from "./UploadsDialog";
 
 export type NotificationTone = "info" | "success" | "warn" | "error";
 
@@ -51,6 +52,15 @@ export interface Upload {
   retryable?: boolean;
 }
 
+/** An upload that ended while the uploads dialog was open. `error` is set when it failed. */
+export interface FinishedUpload {
+  id: string;
+  filename: string;
+  size: number;
+  href?: string;
+  error?: string;
+}
+
 export interface NotifyInput {
   tone: NotificationTone;
   title: string;
@@ -59,6 +69,9 @@ export interface NotifyInput {
 
 interface NotificationContextValue {
   uploads: Upload[];
+  finishedUploads: FinishedUpload[];
+  uploadsOpen: boolean;
+  setUploadsOpen: (open: boolean) => void;
   notifications: AppNotification[];
   open: boolean;
   unreadCount: number;
@@ -117,6 +130,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>(loadNotifications);
   const [open, setOpen] = useState(false);
+  const [uploadsOpen, setUploadsOpenState] = useState(false);
+  const [finishedUploads, setFinishedUploads] = useState<FinishedUpload[]>([]);
+  const uploadsOpenRef = useRef(false);
   const controllers = useRef(new Map<string, AbortController>());
   const uploadQueue = useRef<Array<{ id: string; start: () => void }>>([]);
   const activeUploads = useRef(0);
@@ -148,6 +164,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const setUploadsOpen = useCallback((next: boolean) => {
+    if (next && !uploadsOpenRef.current) setFinishedUploads([]);
+    setUploadsOpenState(next);
+  }, []);
+
+  const finishUpload = useCallback((upload: FinishedUpload) => {
+    setUploads((prev) => prev.filter((u) => u.id !== upload.id));
+    if (uploadsOpenRef.current) setFinishedUploads((prev) => [upload, ...prev]);
+  }, []);
+
+  if (uploadsOpen && uploads.length === 0 && finishedUploads.length === 0) {
+    setUploadsOpenState(false);
+  }
+  useEffect(() => {
+    uploadsOpenRef.current = uploadsOpen;
+  }, [uploadsOpen]);
 
   // The accept action re-invokes runUpload; routing through a ref keeps its
   // useCallback from having to depend on itself.
@@ -186,7 +219,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           : uploadFile("/api/imports", file, setProgress, controller.signal, assetId);
         void transfer
           .then((resp) => {
-            setUploads((prev) => prev.filter((u) => u.id !== id));
+            const uploadedTo = assetId ?? resp.asset_id;
+            finishUpload({
+              id,
+              filename: file.name,
+              size: file.size,
+              href: uploadedTo ? `/library/${uploadedTo}/package` : undefined,
+            });
             pushNotification({
               tone: "success",
               title: assetId ? `Added version from ${file.name}` : `Uploaded ${file.name}`,
@@ -217,18 +256,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
             void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
           })
           .catch((err: unknown) => {
-            setUploads((prev) => prev.filter((u) => u.id !== id));
             if (isUploadAbortedError(err)) {
+              setUploads((prev) => prev.filter((u) => u.id !== id));
               if (chunked) void cancelChunkedUpload(file);
               return;
             }
             const duplicate = err instanceof ApiError && err.status === 409;
+            const message = err instanceof Error ? err.message : "upload failed";
+            finishUpload({ id, filename: file.name, size: file.size, error: message });
             pushNotification({
               tone: duplicate ? "warn" : "error",
               title: duplicate
                 ? `${file.name} already exists on that asset`
                 : `Upload failed: ${file.name}`,
-              message: err instanceof Error ? err.message : "upload failed",
+              message,
               source: "upload",
             });
           })
@@ -242,15 +283,19 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       uploadQueue.current.push({ id, start });
       pumpQueue();
     },
-    [deleteAsset, pushNotification, queryClient, pumpQueue],
+    [deleteAsset, finishUpload, pushNotification, queryClient, pumpQueue],
   );
   useEffect(() => {
     runUploadRef.current = runUpload;
   }, [runUpload]);
 
   const startUpload = useCallback(
-    (files: File[]) => files.forEach((file) => runUpload(file)),
-    [runUpload],
+    (files: File[]) => {
+      if (files.length === 0) return;
+      files.forEach((file) => runUpload(file));
+      setUploadsOpen(true);
+    },
+    [runUpload, setUploadsOpen],
   );
 
   const startPackUpload = useCallback(
@@ -258,7 +303,11 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       const id = newId();
       const controller = new AbortController();
       const { signal } = controller;
-      const pack = createPackUpload(request, signal);
+      const onOpened = () => {
+        request.onOpened?.();
+        if (!request.edit) setUploadsOpen(true);
+      };
+      const pack = createPackUpload({ ...request, onOpened }, signal);
       let running = false;
       const update = (patch: Partial<Upload>) =>
         setUploads((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
@@ -333,7 +382,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           )
           .then((result) => {
             if (signal.aborted) return;
-            remove();
+            packActions.current.delete(id);
+            finishUpload({
+              id,
+              filename: request.name,
+              size: pack.size,
+              href: `/library/${result.asset_id}/package`,
+            });
             request.onSaved?.(result);
             announceSaved(result);
           })
@@ -355,7 +410,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 });
             } else {
               update({ queued: false, error: error.message, retryable: !fatal });
-              setOpen(true);
+              setUploadsOpen(true);
             }
           })
           .finally(() => {
@@ -378,7 +433,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       run();
       return id;
     },
-    [pumpQueue, pushNotification, queryClient],
+    [finishUpload, pumpQueue, pushNotification, queryClient, setUploadsOpen],
   );
 
   const retryUpload = useCallback((id: string) => packActions.current.get(id)?.retry(), []);
@@ -459,6 +514,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     const unreadCount = notifications.reduce((n, item) => (item.read ? n : n + 1), 0);
     return {
       uploads,
+      finishedUploads,
+      uploadsOpen,
+      setUploadsOpen,
       notifications,
       open,
       unreadCount,
@@ -479,6 +537,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     };
   }, [
     uploads,
+    finishedUploads,
+    uploadsOpen,
+    setUploadsOpen,
     notifications,
     open,
     startUpload,
@@ -499,6 +560,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     <NotificationContext.Provider value={value}>
       {children}
       <NotificationCentre />
+      <UploadsDialog />
     </NotificationContext.Provider>
   );
 }

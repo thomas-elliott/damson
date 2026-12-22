@@ -1,21 +1,32 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { isNotFound } from "@/api";
 import { FileBrowser } from "@/components/filebrowser/FileBrowser";
+import { NoStoredFiles } from "@/components/detail/NoStoredFiles";
 import { PackageSummary } from "@/components/detail/PackageSummary";
 import { Shell } from "@/components/Shell";
-import { Button, EmptyState, ErrorState, IconButton, LoadingState, Toolbar } from "@/design-system";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingState,
+  SegmentedControl,
+  Toolbar,
+  cn,
+} from "@/design-system";
 import { useAssetDetail, useAssets, useMe } from "@/hooks/useDataQueries";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { parseAssetFilters, parsePaging, withPage } from "@/lib/libraryFilters";
 import { edges, packageNav, type Neighbour, type PackageNav } from "@/lib/packageNav";
 
 /**
- * The full page for one asset: everything about it on the left, its files on
- * the right, stacked on a narrow screen. A reference asset has no files, so it
- * gets the left column alone. The URL query is the library's, so next and
+ * The full page for one asset: its files on the left, everything else about it on
+ * the right. An open file covers the details. A narrow screen shows one at a time, Files first. A reference
+ * asset has no files, so it says where they are instead and a narrow screen
+ * starts on Details. The URL query is the library's, so next and
  * previous walk the results the asset was opened from and Back returns to them.
  */
 export function PackagePage() {
@@ -54,6 +65,9 @@ export function PackagePage() {
   // The file browser handles the keys itself, so a reference asset's page,
   // which has none, binds them here.
   const isReference = !!asset?.is_reference;
+  const [pane, setPane] = useState<"files" | "details">();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const shownPane = pane ?? (isReference ? "details" : "files");
   useKeyboardShortcuts(
     useMemo(
       () =>
@@ -81,33 +95,51 @@ export function PackagePage() {
             onStep={step}
           />
           {asset ? (
-            asset.is_reference ? (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto w-full max-w-2xl">
-                  <PackageSummary key={asset.id} asset={asset} onDeleted={toLibrary} />
-                </div>
+            <>
+              <div className="border-b border-border px-3 py-2 lg:hidden">
+                <SegmentedControl
+                  aria-label="Show"
+                  value={shownPane}
+                  onValueChange={setPane}
+                  options={[
+                    { value: "files", label: "Files" },
+                    { value: "details", label: "Details" },
+                  ]}
+                />
               </div>
-            ) : (
-              // Side by side from lg; below it the page scrolls as one column
-              // and the files take most of a screen of their own.
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-                <div className="shrink-0 border-border bg-card lg:w-[380px] lg:overflow-y-auto lg:border-r">
-                  <PackageSummary key={asset.id} asset={asset} onDeleted={toLibrary} />
-                </div>
+              <div className="relative flex min-h-0 flex-1">
                 <section
                   aria-label="Files"
-                  className="h-[85dvh] shrink-0 border-t border-border lg:h-auto lg:min-w-0 lg:flex-1 lg:border-t-0"
+                  className={cn(
+                    "min-w-0 flex-1 overflow-y-auto",
+                    shownPane !== "files" && "max-lg:hidden",
+                  )}
                 >
-                  <FileBrowser
-                    key={`${asset.id}:${initialVersionId ?? "current"}`}
-                    assetId={asset.id}
-                    initialVersionId={initialVersionId}
-                    onExit={toLibrary}
-                    onStepPackage={step}
-                  />
+                  {asset.is_reference ? (
+                    <NoStoredFiles asset={asset} />
+                  ) : (
+                    <FileBrowser
+                      key={`${asset.id}:${initialVersionId ?? "current"}`}
+                      assetId={asset.id}
+                      initialVersionId={initialVersionId}
+                      onExit={toLibrary}
+                      onStepPackage={step}
+                      onPreviewOpenChange={setPreviewOpen}
+                    />
+                  )}
+                </section>
+                <section
+                  aria-label="Details"
+                  className={cn(
+                    "min-w-0 flex-1 overflow-y-auto border-border bg-card lg:w-[380px] lg:flex-none lg:border-l",
+                    shownPane !== "details" && "max-lg:hidden",
+                    previewOpen && "lg:invisible",
+                  )}
+                >
+                  <PackageSummary key={asset.id} asset={asset} onDeleted={toLibrary} />
                 </section>
               </div>
-            )
+            </>
           ) : failed && isNotFound(error) ? (
             <EmptyState title="Asset not found" description="It may have been deleted." />
           ) : failed ? (

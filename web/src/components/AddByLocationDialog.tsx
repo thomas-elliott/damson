@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, UploadCloud } from "lucide-react";
-import { useDropzone } from "react-dropzone";
 
 import { ApiError } from "@/api";
 import { useLibraryUpload } from "@/components/DropZone";
@@ -21,6 +20,7 @@ import {
   SegmentedControl,
 } from "@/design-system";
 import { useStoreLookupBatch } from "@/hooks/useDataQueries";
+import { useFileDrop } from "@/hooks/useFileDrop";
 import {
   usePreviewMetadata,
   useRecordReference,
@@ -92,35 +92,51 @@ export function AddAssetButton({ onOpenAsset }: { onOpenAsset: (id: number) => v
 
 function UploadPanel({ onFilesSelected }: { onFilesSelected: () => void }) {
   const upload = useLibraryUpload();
-  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
-    onDrop: (files) => {
-      if (!upload || files.length === 0) return;
+  const [readFailed, setReadFailed] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const { getRootProps, getInputProps, isDragActive, open, reading, dropProps } = useFileDrop({
+    onFiles: (files) => {
+      if (!mounted.current || !upload || files.length === 0) return;
       onFilesSelected();
       upload(files);
     },
+    onReadError: () => setReadFailed(true),
     disabled: !upload,
-    noClick: true,
-    noKeyboard: true,
     noDragEventsBubbling: true,
   });
+  const covered = isDragActive || reading;
 
   return (
     <DialogBody className="flex flex-col">
       <div
         {...getRootProps({
+          ...dropProps,
           role: "region",
           "aria-label": "Upload files",
           className:
-            "relative flex flex-1 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border px-4 py-6 text-center",
+            "relative flex flex-1 flex-col items-center justify-center rounded-md border border-dashed border-border px-4 py-6 text-center",
         })}
       >
         <input {...getInputProps()} />
-        <UploadCloud size={28} aria-hidden className="text-muted-foreground" />
-        <DialogDescription>Drag and drop files here</DialogDescription>
-        <Button variant="secondary" onClick={open} disabled={!upload}>
-          Browse files
-        </Button>
-        <DropOverlay active={isDragActive} />
+        <div hidden={covered} className="flex flex-col items-center gap-3">
+          <UploadCloud size={28} aria-hidden className="text-muted-foreground" />
+          {readFailed && (
+            <p role="alert" className="text-ui text-destructive">
+              Couldn&apos;t read those files. Try dropping them again.
+            </p>
+          )}
+          <DialogDescription>Drag and drop files here</DialogDescription>
+          <Button variant="secondary" onClick={open} disabled={!upload}>
+            Browse files
+          </Button>
+        </div>
+        <DropOverlay active={covered} loading={reading} />
       </div>
     </DialogBody>
   );

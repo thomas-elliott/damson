@@ -111,7 +111,7 @@ Damson does not parse a version from the filename. The cache holds one file per 
 
 ## Look inside a pack
 
-Open the asset and press **Open package page**. The right side of the page is a file browser: folder tree, listing, and a preview of the file you open. A pack that wraps everything in one folder, such as `Assets/`, opens inside it. You can search and filter by file type. `Esc` steps up a level and then returns to the library. With no file open, the arrow keys step to the previous or next package in the library results. On a narrow screen the page stacks, the files follow the details, and the folder tree and search open from the tree button in the file toolbar.
+Open the asset and press **Open package page**. The left side of the page is a file browser: folder tree, listing, and a preview of the file you open, which covers the pack's details until you close it. A pack that wraps everything in one folder, such as `Assets/`, opens inside it. A folder's icon opens and shuts it without leaving the folder you are in. You can search and filter by file type. `Esc` steps up a level and then returns to the library. With no file open, the arrow keys step to the previous or next package in the library results. On a narrow screen, **Files** and **Details** at the top switch between the two, and the folder tree and search open from the tree button in the file toolbar. An asset recorded only by its location has no files, so the page shows its path or store link in their place.
 
 ![The file browser open on Mossy Forest Environment with the Textures folder selected and a moss texture previewing on the right](../images/browse-files.png)
 
