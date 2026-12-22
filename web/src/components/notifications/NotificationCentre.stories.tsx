@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, userEvent, within } from "storybook/test";
 
 import { contrastDebt } from "@/design-system/_a11yDebt";
-import { holdXhrUploads } from "@/components/_storyStubs";
 
 import { NotificationCentre } from "./NotificationCentre";
 import {
@@ -15,14 +14,12 @@ import {
 
 /**
  * The centre as the rail's bell opens it. The provider renders it, reads the
- * persisted list from localStorage, and uploads go over XHR, so each story
- * seeds storage first and the module holds every upload open.
+ * persisted list from localStorage, so each story seeds storage first.
  */
 const meta: Meta<typeof NotificationCentre> = {
   title: "App/NotificationCentre",
   component: NotificationCentre,
   parameters: { layout: "fullscreen" },
-  beforeEach: () => holdXhrUploads(),
 };
 export default meta;
 type Story = StoryObj<typeof NotificationCentre>;
@@ -71,18 +68,17 @@ const READ: Omit<AppNotification, "createdAt">[] = [
   { id: "r2", tone: "success", title: "Tagged 12 assets", read: true, source: "toast" },
 ];
 
-function Open({ files }: { files?: File[] }) {
-  const { setOpen, startUpload } = useNotifications();
+function Open() {
+  const { setOpen } = useNotifications();
   useEffect(() => {
     setOpen(true);
-    if (files) startUpload(files);
     // Mount-only: the stories open the centre once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return null;
 }
 
-function Harness({ files }: { files?: File[] }) {
+function Harness() {
   const [client] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   );
@@ -90,7 +86,7 @@ function Harness({ files }: { files?: File[] }) {
     <QueryClientProvider client={client}>
       <NotificationProvider>
         <div className="h-[640px] w-full bg-background" />
-        <Open files={files} />
+        <Open />
       </NotificationProvider>
     </QueryClientProvider>
   );
@@ -140,25 +136,5 @@ export const Read: Story = {
     await userEvent.click(await canvas.findByRole("tab", { name: "Read" }));
     await expect(await canvas.findByText("Tagged 12 assets")).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Mark read" })).not.toBeInTheDocument();
-  },
-};
-
-/** Uploads in flight get their own tab. Past three, the rest queue. */
-export const Uploads: Story = {
-  beforeEach: () => {
-    window.localStorage.removeItem(STORAGE_KEY);
-  },
-  render: () => (
-    <Harness
-      files={["Brick_Albedo.png", "Castle.unitypackage", "Rocks.fbx", "Footsteps.wav"].map(
-        (name) => new File([new Uint8Array(2048)], name),
-      )}
-    />
-  ),
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("tab", { name: /Uploads/ }));
-    await expect(await canvas.findByText("Footsteps.wav")).toBeVisible();
-    await expect(canvas.getByText(/Queued/)).toBeVisible();
   },
 };

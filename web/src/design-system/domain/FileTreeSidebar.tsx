@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Boxes, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen } from "lucide-react";
+import { Boxes, ChevronLeft, Folder, FolderOpen, Folders } from "lucide-react";
 
 import { cn } from "@/design-system/utils";
 import { SearchInput } from "@/design-system/primitives/SearchInput";
@@ -49,6 +49,13 @@ function ancestorKeys(path: string[]): string[] {
   return keys;
 }
 
+/**
+ * Search, folder tree and file-type filter for one pack. The tree scrolls by
+ * itself between the search box and the file types, which stay in view. A
+ * folder's icon opens and shuts it, and is a stack of folders while it hides
+ * subfolders. Its name navigates there, and pressing the current folder's name
+ * again opens or shuts it too.
+ */
 export function FileTreeSidebar({
   assetName,
   assetIcon,
@@ -121,10 +128,26 @@ export function FileTreeSidebar({
           />
         </div>
       }
+      footer={
+        <Section title="File type" className="border-b-0">
+          <div className="-mx-2">
+            {types.map((ftype) => (
+              <FilterRow
+                key={ftype}
+                icon={<FileGlyph ftype={ftype} size={13} strokeWidth={1.6} />}
+                label={fileTypeMeta(ftype).label}
+                count={typeCounts[ftype]}
+                active={activeTypes.has(ftype)}
+                onClick={() => onToggleType(ftype)}
+              />
+            ))}
+          </div>
+        </Section>
+      }
     >
-      <Section title="Folders">
+      <nav aria-label="Folders" className="px-1">
         <TreeRow
-          icon={<Boxes size={12} strokeWidth={1.5} />}
+          icon={<Boxes size={14} strokeWidth={1.5} />}
           label="All files"
           count={totalFiles}
           depth={0}
@@ -141,22 +164,10 @@ export function FileTreeSidebar({
             toggleFolder={toggleFolder}
             activePathKey={pathKey}
             onNavigate={onNavigate}
+            filtering={query.trim() !== "" || activeTypes.size > 0}
           />
         ))}
-      </Section>
-
-      <Section title="File type">
-        {types.map((ftype) => (
-          <FilterRow
-            key={ftype}
-            icon={<FileGlyph ftype={ftype} size={13} strokeWidth={1.6} />}
-            label={fileTypeMeta(ftype).label}
-            count={typeCounts[ftype]}
-            active={activeTypes.has(ftype)}
-            onClick={() => onToggleType(ftype)}
-          />
-        ))}
-      </Section>
+      </nav>
     </FilterSidebar>
   );
 }
@@ -169,6 +180,8 @@ interface TreeNavNodeProps {
   toggleFolder: (key: string) => void;
   activePathKey: string;
   onNavigate: (path: string[]) => void;
+  /** Results replace the folder listing, so the current folder navigates back to it. */
+  filtering: boolean;
 }
 
 function TreeNavNode({
@@ -179,29 +192,27 @@ function TreeNavNode({
   toggleFolder,
   activePathKey,
   onNavigate,
+  filtering,
 }: TreeNavNodeProps) {
   const here = [...parent, node.name];
   const key = here.join("/");
   const childFolders = node.children.filter((n): n is FolderNode => n.type === "folder");
-  const isOpen = openFolders.has(key);
+  const expandable = childFolders.length > 0;
+  const isOpen = expandable && openFolders.has(key);
+  const active = activePathKey === key;
+  const toggle = () => toggleFolder(key);
+  const Icon = !expandable ? Folder : isOpen ? FolderOpen : Folders;
   return (
     <>
       <TreeRow
-        icon={
-          isOpen && childFolders.length > 0 ? (
-            <FolderOpen size={12} strokeWidth={1.5} />
-          ) : (
-            <Folder size={12} strokeWidth={1.5} />
-          )
-        }
+        icon={<Icon size={14} strokeWidth={1.5} />}
         label={node.name}
         count={countFiles(node)}
         depth={depth}
-        active={activePathKey === key}
-        onActivate={() => onNavigate(here)}
-        expandable={childFolders.length > 0}
+        active={active}
+        onActivate={active && expandable && !filtering ? toggle : () => onNavigate(here)}
         expanded={isOpen}
-        onToggle={() => toggleFolder(key)}
+        onToggle={expandable ? toggle : undefined}
       />
       {isOpen &&
         childFolders.map((child) => (
@@ -214,6 +225,7 @@ function TreeNavNode({
             toggleFolder={toggleFolder}
             activePathKey={activePathKey}
             onNavigate={onNavigate}
+            filtering={filtering}
           />
         ))}
     </>
@@ -222,21 +234,20 @@ function TreeNavNode({
 
 interface TreeRowProps {
   icon: ReactNode;
-  label: ReactNode;
+  label: string;
   count?: number;
   depth: number;
   active?: boolean;
   onActivate?: () => void;
-  /** Folder rows render a sibling expand/collapse toggle. */
-  expandable?: boolean;
   expanded?: boolean;
+  /** Makes the icon a button that opens and shuts the folder. */
   onToggle?: () => void;
 }
 
 /**
- * One tree row. The expand/collapse toggle and the navigate target are
- * sibling buttons inside a non-interactive container — never nested — so the
- * row stays free of the axe "nested-interactive" violation.
+ * One tree row. The icon toggle and the navigate target are sibling buttons
+ * inside a non-interactive container, never nested, so the row stays free of
+ * the axe "nested-interactive" violation.
  */
 function TreeRow({
   icon,
@@ -245,38 +256,40 @@ function TreeRow({
   depth,
   active,
   onActivate,
-  expandable,
   expanded,
   onToggle,
 }: TreeRowProps) {
   return (
     <div
-      style={{ paddingLeft: 8 + depth * 13 }}
+      style={{ paddingLeft: 4 + depth * 12 }}
       className={cn(
-        "flex items-center gap-1.5 rounded-sm pr-2 text-ui transition-colors duration-fast ease-standard",
+        "flex items-center gap-1 rounded-sm pr-2 text-ui transition-colors duration-fast ease-standard",
         active ? "bg-primary-soft text-foreground" : "text-muted-foreground hover:bg-muted",
       )}
     >
-      {expandable ? (
+      {onToggle && (
         <button
           type="button"
           aria-label={expanded ? "Collapse folder" : "Expand folder"}
           aria-expanded={expanded}
           onClick={onToggle}
-          className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-xs text-subtle-foreground transition-colors duration-fast ease-standard hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="grid size-6 shrink-0 place-items-center rounded-xs text-subtle-foreground transition-colors duration-fast ease-standard hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          {icon}
         </button>
-      ) : (
-        <span className="h-3.5 w-3.5 shrink-0" aria-hidden />
       )}
       <button
         type="button"
         aria-current={active ? "true" : undefined}
+        title={label}
         onClick={onActivate}
-        className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-muted-foreground transition-colors duration-fast ease-standard hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:text-foreground"
+        className="flex min-w-0 flex-1 items-center gap-1 py-1 text-left text-muted-foreground transition-colors duration-fast ease-standard hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:text-foreground"
       >
-        <span className="grid place-items-center text-subtle-foreground">{icon}</span>
+        {!onToggle && (
+          <span className="grid w-6 shrink-0 place-items-center text-subtle-foreground">
+            {icon}
+          </span>
+        )}
         <span className="flex-1 truncate">{label}</span>
         {count !== undefined && (
           <span className="text-mono tabular-nums text-subtle-foreground">{count}</span>

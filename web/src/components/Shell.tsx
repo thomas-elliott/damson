@@ -8,6 +8,7 @@ import {
   Inbox,
   Library,
   Settings as SettingsIcon,
+  UploadCloud,
 } from "lucide-react";
 
 import {
@@ -55,8 +56,7 @@ function DamsonRail({ displayName, email }: { displayName: string; email: string
   // streams are subscribed on the triage page itself, so no always-open
   // EventSource hangs off every page.
   const { total: triageCount } = useTriage();
-  const { unreadCount, inFlightCount, toggleOpen } = useNotifications();
-  const notifBadge = unreadCount + inFlightCount;
+  const { unreadCount, inFlightCount, toggleOpen, setUploadsOpen } = useNotifications();
   return (
     <NavRail brand={<BrandMark />}>
       <RailLink
@@ -91,10 +91,18 @@ function DamsonRail({ displayName, email }: { displayName: string; email: string
         active={pathname.startsWith("/audit")}
       />
       <NavRailSpacer />
+      {inFlightCount > 0 && (
+        <NavRailItem
+          icon={<UploadCloud size={16} />}
+          label="Uploads"
+          badge={inFlightCount}
+          onSelect={() => setUploadsOpen(true)}
+        />
+      )}
       <NavRailItem
         icon={<Bell size={16} />}
         label="Notifications"
-        badge={notifBadge > 0 ? notifBadge : undefined}
+        badge={unreadCount > 0 ? unreadCount : undefined}
         onSelect={toggleOpen}
       />
       <RailLink

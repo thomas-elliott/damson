@@ -1,8 +1,9 @@
 import { Link, useNavigate } from "react-router";
 
 import { useBlobUrls } from "@/components/filebrowser/useFileObjectUrl";
+import { AssetTile } from "@/components/AssetTile";
 import { Button, PageContent, TagIndexCard, tidyAssetName } from "@/design-system";
-import { useAssets, type TagIndexEntryView } from "@/hooks/useDataQueries";
+import { useAssets, type AssetRow, type TagIndexEntryView } from "@/hooks/useDataQueries";
 import {
   categoryChildren,
   categoryCovers,
@@ -13,16 +14,34 @@ import {
   LIBRARY_CATEGORIES,
   type LibraryCategory,
 } from "@/lib/libraryCategories";
+import { RECENT_UPLOAD_WINDOW } from "@/lib/libraryFilters";
 
+interface RecentUploads {
+  assets: AssetRow[];
+  total: number;
+  selectedId?: number | null;
+  onOpen: (id: number) => void;
+  packageHref: (id: number) => string;
+}
+
+/** The Library's Browse view: recent uploads and every category, or one category's subcategories. */
 export function LibraryBrowse({
   entries,
   category,
+  recent,
+  reservedRight = 0,
 }: {
   entries: TagIndexEntryView[];
   category?: LibraryCategory;
+  recent?: RecentUploads;
+  /** Space reserved for the detail panel at the right edge. */
+  reservedRight?: number;
 }) {
   return (
-    <PageContent className="gap-4">
+    <PageContent
+      className="gap-4"
+      style={{ paddingInlineEnd: `calc(var(--spacing) * 3.5 + ${reservedRight}px)` }}
+    >
       {category ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -41,12 +60,43 @@ export function LibraryBrowse({
         </>
       ) : (
         <div className="flex flex-col gap-6">
+          {recent && recent.assets.length > 0 && <RecentlyUploaded {...recent} />}
           {LIBRARY_CATEGORIES.map((item) => (
             <CategorySection key={item.id} category={item} entries={entries} />
           ))}
         </div>
       )}
     </PageContent>
+  );
+}
+
+function RecentlyUploaded({ assets, total, selectedId, onOpen, packageHref }: RecentUploads) {
+  return (
+    <section aria-label="Recently uploaded" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h2 className="font-display text-title-bold">Recently uploaded</h2>
+        <span className="text-mono text-subtle-foreground">
+          {total} {total === 1 ? "asset" : "assets"} in the last day
+        </span>
+        {total > assets.length && (
+          <Button asChild variant="secondary" size="sm" className="ml-auto">
+            <Link to={`/library?added_within=${RECENT_UPLOAD_WINDOW}`}>View all {total}</Link>
+          </Button>
+        )}
+      </div>
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*35),1fr))] gap-3">
+        {assets.map((asset) => (
+          <li key={asset.id}>
+            <AssetTile
+              asset={asset}
+              selected={selectedId === asset.id}
+              onOpen={onOpen}
+              packageHref={packageHref(asset.id)}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

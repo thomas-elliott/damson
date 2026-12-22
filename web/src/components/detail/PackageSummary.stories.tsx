@@ -80,7 +80,7 @@ const ASSETS = new Map(
 const onDeleted = fn();
 
 /**
- * The package page's left column, wired to its real hooks against the stub
+ * The package page's Details pane, wired to its real hooks against the stub
  * API: everything about an asset except its files.
  */
 const meta: Meta<typeof PackageSummary> = {

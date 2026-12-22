@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FilePlus2 } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
-import { AssetCard, Checkbox, EmptyState, cn, formatBytes, tidyAssetName } from "@/design-system";
+import { AssetTile } from "@/components/AssetTile";
+import { EmptyState } from "@/design-system";
 import type { AssetRow, LibrarySettings } from "@/hooks/useDataQueries";
-import { useBlobUrl } from "@/components/filebrowser/useFileObjectUrl";
 
 type GridDensity = LibrarySettings["grid_density_default"];
 
@@ -28,6 +28,7 @@ const GAP = 12;
 export function AssetGrid({
   assets,
   onOpen,
+  packageHref,
   selectedId,
   selectedIds,
   onToggleSelect,
@@ -37,6 +38,8 @@ export function AssetGrid({
 }: {
   assets: AssetRow[];
   onOpen?: (id: number) => void;
+  /** Where each card's link to its package page goes; without it there is no link. */
+  packageHref?: (id: number) => string;
   selectedId?: number | null;
   selectedIds?: Set<number>;
   onToggleSelect?: (id: number) => void;
@@ -121,11 +124,12 @@ export function AssetGrid({
                 }}
               >
                 {row.map((a) => (
-                  <GridCard
+                  <AssetTile
                     key={a.id}
                     asset={a}
                     selected={selectedId === a.id}
                     onOpen={onOpen}
+                    packageHref={packageHref?.(a.id)}
                     selectionActive={!!selectedIds && selectedIds.size > 0}
                     checked={selectedIds?.has(a.id) ?? false}
                     onToggleSelect={onToggleSelect}
@@ -136,75 +140,6 @@ export function AssetGrid({
           })}
         </div>
       )}
-    </div>
-  );
-}
-
-// GridCard renders one asset tile, fetching its server-generated thumbnail as
-// an authenticated blob (the /api/thumbs endpoint needs a bearer token, so a
-// plain <img src> won't do). While the blob loads — or when the asset has no
-// thumbnail — AssetCard falls back to its procedural placeholder.
-function GridCard({
-  asset: a,
-  selected,
-  onOpen,
-  selectionActive,
-  checked,
-  onToggleSelect,
-}: {
-  asset: AssetRow;
-  selected: boolean;
-  onOpen?: (id: number) => void;
-  selectionActive?: boolean;
-  checked?: boolean;
-  onToggleSelect?: (id: number) => void;
-}) {
-  const name = tidyAssetName(a.name);
-  const imageUrl = useBlobUrl(
-    a.thumbnail_object_key ? `/api/thumbs/${a.thumbnail_object_key}` : undefined,
-  );
-  return (
-    <div className="group relative">
-      {onToggleSelect && (
-        <div
-          className={cn(
-            "absolute left-2 top-2 z-10 transition-opacity",
-            checked || selectionActive
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-          )}
-        >
-          <Checkbox
-            checked={checked}
-            onCheckedChange={() => onToggleSelect(a.id)}
-            aria-label={`Select ${name}`}
-          />
-        </div>
-      )}
-      <AssetCard
-        name={name}
-        publisher={a.publisher}
-        data-asset-id={a.id}
-        imageUrl={imageUrl}
-        selected={selected}
-        onSelect={() => onOpen?.(a.id)}
-        sub={
-          // A reference asset holds no files, so a size would read "0 B".
-          a.is_reference ? undefined : (
-            <>
-              <span className="font-mono">{formatBytes(a.size_bytes)}</span>
-              {a.file_count > 1 && (
-                <>
-                  <span className="opacity-60">·</span>
-                  <span className="font-mono">{a.file_count} files</span>
-                </>
-              )}
-            </>
-          )
-        }
-        needsReview={a.needs_review}
-        updateAvailable={a.update_available}
-      />
     </div>
   );
 }

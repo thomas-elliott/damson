@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
-import { useDropzone } from "react-dropzone";
 
 import { CreatePackDialog } from "@/components/CreatePackDialog";
 import { useNotifications } from "@/components/notifications/NotificationProvider";
 import { DropOverlay, cn } from "@/design-system";
 import { useTags } from "@/hooks/useDataQueries";
+import { useFileDrop } from "@/hooks/useFileDrop";
 import { isArchiveFile, packFile, topFolderName, type PackFile } from "@/lib/packFiles";
 
 const DropZoneContext = createContext<((files: File[]) => void) | null>(null);
@@ -15,7 +15,7 @@ export function useLibraryUpload() {
 
 /** Shares the Library's upload flow between the page and the Add dialog. */
 export function DropZone({ children }: { children: ReactNode }) {
-  const { startUpload, startPackUpload, cancelUpload } = useNotifications();
+  const { startUpload, startPackUpload, cancelUpload, notify } = useNotifications();
   const [selection, setSelection] = useState<{
     raw: File[];
     loose: PackFile[];
@@ -40,21 +40,25 @@ export function DropZone({ children }: { children: ReactNode }) {
     [pendingId, startUpload],
   );
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
-    noClick: true,
-    noKeyboard: true,
+  const { getRootProps, getInputProps, isDragActive, reading, dropProps } = useFileDrop({
+    onFiles: onDrop,
+    onReadError: () =>
+      notify({
+        tone: "error",
+        title: "Couldn't read those files",
+        message: "Try dropping them again.",
+      }),
   });
 
   return (
     <DropZoneContext.Provider value={onDrop}>
       <div
-        {...getRootProps()}
+        {...getRootProps(dropProps)}
         className={cn("relative flex min-h-full flex-1 flex-col outline-hidden")}
       >
         <input {...getInputProps()} />
         {children}
-        <DropOverlay active={isDragActive} />
+        <DropOverlay active={isDragActive || reading} loading={reading} />
         {selection && (
           <CreatePackDialog
             fileCount={selection.loose.length}

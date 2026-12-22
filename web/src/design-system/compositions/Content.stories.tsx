@@ -197,6 +197,15 @@ export const DropOverlayExample: Story = {
   ),
 };
 
+export const DropOverlayReading: Story = {
+  parameters: { layout: "centered" },
+  render: () => (
+    <div className="relative h-[320px] w-[520px] overflow-hidden border border-border bg-background">
+      <DropOverlay active loading />
+    </div>
+  ),
+};
+
 export const SelectionBarExample: Story = {
   parameters: { layout: "centered" },
   render: function SelectionBarExampleDemo() {

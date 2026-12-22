@@ -1,71 +1,36 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import {
-  AlertCircle,
-  AlertTriangle,
-  BellOff,
-  CheckCircle2,
-  Info,
-  Minus,
-  UploadCloud,
-} from "lucide-react";
+import { AlertCircle, AlertTriangle, BellOff, CheckCircle2, Info, Minus } from "lucide-react";
 
 import {
   Button,
   EmptyState,
   IconButton,
-  QueueItem,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
   TabCount,
   cn,
-  formatBytes,
 } from "@/design-system";
 
 import {
   useNotifications,
   type AppNotification,
   type NotificationTone,
-  type Upload,
 } from "./NotificationProvider";
 
-type TabKey = "uploads" | "unread" | "read";
-
-function uploadStatusLine(u: Upload): string {
-  if (u.pack)
-    return `${u.pack.completed} of ${u.pack.total} files · ${formatBytes(u.pack.transferred)} / ${formatBytes(u.size)}`;
-  if (u.queued) return `Queued · ${formatBytes(u.size)}`;
-  if (u.phase === "hashing") return `Hashing · ${formatBytes(u.size)}`;
-  return formatBytes(u.size);
-}
+type TabKey = "unread" | "read";
 
 export function NotificationCentre() {
-  const {
-    open,
-    setOpen,
-    uploads,
-    notifications,
-    inFlightCount,
-    cancelUpload,
-    retryUpload,
-    cancelAllUploads,
-    runAction,
-    markRead,
-    dismiss,
-    clearRead,
-    clearUnread,
-  } = useNotifications();
-  const [tab, setTab] = useState<TabKey | null>(null);
+  const { open, setOpen, notifications, runAction, markRead, dismiss, clearRead, clearUnread } =
+    useNotifications();
+  const [tab, setTab] = useState<TabKey>("unread");
 
   if (!open) return null;
 
   const unread = notifications.filter((n) => !n.read);
   const read = notifications.filter((n) => n.read);
-  const showUploads = inFlightCount > 0;
-  const defaultTab = uploads.some((upload) => upload.error) ? "uploads" : "unread";
-  const activeTab = tab === "uploads" && !showUploads ? "unread" : (tab ?? defaultTab);
 
   return (
     <section
@@ -81,64 +46,16 @@ export function NotificationCentre() {
       </header>
 
       <Tabs
-        value={activeTab}
+        value={tab}
         onValueChange={(v) => setTab(v as TabKey)}
         className="flex min-h-0 flex-1 flex-col"
       >
         <TabsList className="px-2">
-          {showUploads && (
-            <TabsTrigger value="uploads">
-              Uploads <TabCount>{inFlightCount}</TabCount>
-            </TabsTrigger>
-          )}
           <TabsTrigger value="unread">
             Unread {unread.length > 0 && <TabCount>{unread.length}</TabCount>}
           </TabsTrigger>
           <TabsTrigger value="read">Read</TabsTrigger>
         </TabsList>
-
-        {showUploads && (
-          <TabsContent value="uploads" className="min-h-0 flex-1 overflow-y-auto p-2.5">
-            <div className="mb-2 flex justify-end">
-              <Button size="sm" variant="ghost" onClick={cancelAllUploads}>
-                Cancel all
-              </Button>
-            </div>
-            <ul className="flex flex-col gap-2">
-              {uploads.map((u) => (
-                <li key={u.id}>
-                  <QueueItem
-                    name={u.filename}
-                    thumb={<UploadCloud size={20} className="text-subtle-foreground" />}
-                    sub={
-                      <span className="text-mono text-subtle-foreground">
-                        {uploadStatusLine(u)}
-                        {u.error && (
-                          <span className="mt-1 block break-words text-destructive" role="status">
-                            {u.error}
-                          </span>
-                        )}
-                      </span>
-                    }
-                    progress={u.progress * 100}
-                    actions={
-                      <>
-                        {u.retryable && (
-                          <Button size="sm" variant="secondary" onClick={() => retryUpload(u.id)}>
-                            Retry
-                          </Button>
-                        )}
-                        <Button size="sm" variant="ghost" onClick={() => cancelUpload(u.id)}>
-                          Cancel
-                        </Button>
-                      </>
-                    }
-                  />
-                </li>
-              ))}
-            </ul>
-          </TabsContent>
-        )}
 
         <TabsContent value="unread" className="min-h-0 flex-1 overflow-y-auto p-2.5">
           {unread.length === 0 ? (

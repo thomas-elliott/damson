@@ -13,7 +13,15 @@ import { FilePlaceholder, FileThumb } from "./FileThumb";
 import { FileTreeSidebar } from "./FileTreeSidebar";
 import { FileGlyph } from "./FileGlyph";
 import { FILE_TYPE_META, type FileType } from "./fileTypes";
-import { countFiles, pathKey, type FileNode, type FlatFile, type TreeNode } from "./fileTree";
+import {
+  buildFileTree,
+  countFiles,
+  flattenFiles,
+  pathKey,
+  type FileNode,
+  type FlatFile,
+  type TreeNode,
+} from "./fileTree";
 
 const meta: Meta = {
   title: "Domain/FileBrowser",
@@ -217,6 +225,48 @@ export const TreeSidebar: Story = {
         />
       </div>
     );
+  },
+};
+
+const DEEP_TREE = buildFileTree(
+  ["Ambience", "Creatures", "Footsteps on Stone and Gravel", "Magic", "Weapons"].flatMap((group) =>
+    ["Close", "Distant", "Loops", "One Shots with Long Reverberation Tails"].map((kind) => ({
+      relative_path: `Assets/Fantasy Sounds Bundle/${group}/${kind}/Variations/Take 01.wav`,
+      size_bytes: 48_000,
+    })),
+  ),
+);
+
+/** A deep pack: the tree scrolls by itself, and the file types stay in view. */
+export const TreeSidebarDeepPack: Story = {
+  parameters: { layout: "fullscreen" },
+  render: function TreeSidebarDeepPackStory() {
+    const [path, setPath] = useState<string[]>(["Assets", "Fantasy Sounds Bundle", "Weapons"]);
+    const files = flattenFiles(DEEP_TREE);
+    return (
+      <div className="h-[480px] w-[260px] border-r border-border bg-card">
+        <FileTreeSidebar
+          assetName="Fantasy Sounds Bundle"
+          query=""
+          onQueryChange={() => {}}
+          tree={DEEP_TREE}
+          totalFiles={files.length}
+          path={path}
+          onNavigate={setPath}
+          typeCounts={typeCounts(files)}
+          activeTypes={new Set()}
+          onToggleType={() => {}}
+        />
+      </div>
+    );
+  },
+  play: async ({ canvas }) => {
+    const sidebar = canvas.getByRole("complementary").getBoundingClientRect();
+    const tree = canvas.getByRole("navigation", { name: "Folders" });
+    const fileType = canvas.getByRole("button", { name: "File type" });
+    await expect(tree.getBoundingClientRect().height).toBeGreaterThan(sidebar.height);
+    await expect(tree.getBoundingClientRect().width).toBeLessThanOrEqual(sidebar.width);
+    await expect(fileType.getBoundingClientRect().bottom).toBeLessThan(sidebar.bottom);
   },
 };
 

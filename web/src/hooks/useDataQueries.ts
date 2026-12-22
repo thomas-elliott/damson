@@ -115,6 +115,8 @@ export interface AssetFilters {
   publisher?: string;
   store?: string;
   released_after?: string;
+  /** Added, or given a new version, within this duration, such as "24h". */
+  added_within?: string;
   updates_available?: boolean;
   // A reference asset with no path.
   not_downloaded?: boolean;

@@ -84,6 +84,42 @@ test.describe("Library page", () => {
       .toBe(fullWidth);
   });
 
+  test("double-clicking an asset opens its package page, from Browse and from the grid", async ({
+    page,
+    request,
+  }) => {
+    const session = await bootstrapAdmin(request);
+    for (let i = 1; i <= 12; i++) {
+      const response = await request.post("/api/assets/references", {
+        headers: { Authorization: `Bearer ${session.token}` },
+        data: { location_path: `/packs/pack-${String(i).padStart(2, "0")}` },
+      });
+      expect(response.ok()).toBe(true);
+    }
+    await installSession(page, session);
+
+    await page.goto("/library");
+    const recent = page.getByRole("region", { name: "Recently uploaded" });
+    const packs = recent.locator("[data-asset-id]");
+    await expect(packs).toHaveCount(12);
+    const id = await packs.nth(5).getAttribute("data-asset-id");
+    await packs.nth(5).dblclick();
+    await expect(page).toHaveURL(new RegExp(`/library/${id}/package$`));
+
+    await page.goto("/library?view=everything&sort=name_asc");
+    const cards = page.locator("[data-asset-id]");
+    for (const index of [3, 5]) {
+      const target = await cards.nth(index).getAttribute("data-asset-id");
+      await cards.nth(index).dblclick({ delay: 40 });
+      await expect(page).toHaveURL(new RegExp(`/library/${target}/package\\?`));
+      await page.goto("/library?view=everything&sort=name_asc");
+    }
+
+    await cards.first().hover();
+    await page.getByRole("link", { name: "Open pack-01 package page" }).click();
+    await expect(page).toHaveURL(/\/library\/\d+\/package\?/);
+  });
+
   test("pages through the library and keeps the page in the URL", async ({
     page,
     request,

@@ -63,6 +63,9 @@ test("creates a named mixed-drop pack, edits it and downloads current and pinned
   const created = await finalise;
   expect(created.ok()).toBe(true);
   const pack = (await created.json()) as { asset_id: number; asset_version_id: number };
+  const uploads = page.getByRole("dialog", { name: "Uploads" });
+  await expect(uploads.getByText("Everything has uploaded.")).toBeVisible();
+  await uploads.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("button", { name: /Forest materials/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /sample/i })).toBeVisible();
 
@@ -165,12 +168,13 @@ test("the Library picker can cancel or upload loose files separately", async ({
   expect(submissions).toBe(0);
   await choose();
   await dialog.getByRole("button", { name: "Upload separately" }).click();
+  await page.getByRole("dialog", { name: "Uploads" }).getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("button", { name: /birch/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /hazel/i })).toBeVisible();
   expect(submissions).toBe(2);
 });
 
-test("resumes a mixed-size pack from notifications after navigating away", async ({
+test("resumes a mixed-size pack from the uploads dialog after navigating away", async ({
   page,
   request,
 }, testInfo) => {
@@ -226,18 +230,20 @@ test("resumes a mixed-size pack from notifications after navigating away", async
   await form.getByRole("textbox", { name: "Pack name" }).fill("Long transfer");
   await form.getByRole("button", { name: "Upload pack" }).click();
   await expect(form).toBeHidden();
+  const uploads = page.getByRole("dialog", { name: "Uploads" });
+  await uploads.getByRole("button", { name: "Continue in background" }).click();
+  await expect(page.getByRole("button", { name: "Uploads" })).toBeVisible();
   await page.getByRole("link", { name: "Projects" }).click();
 
-  const centre = page.getByRole("region", { name: "Notification centre" });
-  await expect(centre.getByRole("button", { name: "Retry" })).toBeVisible({ timeout: 65_000 });
-  await expect(centre.getByText(/large.bin:.*connection interrupted/)).toBeVisible();
-  await expect(centre.getByText(/2 of 3 files/)).toBeVisible();
+  await expect(uploads.getByRole("button", { name: "Retry" })).toBeVisible({ timeout: 65_000 });
+  await expect(uploads.getByText(/large.bin:.*connection interrupted/)).toBeVisible();
+  await expect(uploads.getByText(/2 of 3 files/)).toBeVisible();
   expect(failedChunks).toBeGreaterThan(0);
   allowRemainingChunks = true;
   const saving = page.waitForResponse((res) => res.url().endsWith("/finalise"));
-  await centre.getByRole("button", { name: "Retry" }).click();
+  await uploads.getByRole("button", { name: "Retry" }).click();
   expect((await saving).ok()).toBe(true);
-  await expect(centre.getByRole("link", { name: "Open pack" })).toBeVisible();
+  await expect(uploads.getByRole("link", { name: "Open pack" })).toBeVisible();
   expect(peak).toBeLessThanOrEqual(3);
   const sentOnce = [...transfers].filter(([path]) => /\/files\/\d+$|\/chunks\/0$/.test(path));
   expect(sentOnce.map(([, count]) => count)).toEqual([1, 1, 1]);

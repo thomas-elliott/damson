@@ -228,8 +228,11 @@ An import creates its version with `files_pending` set. The transaction that wri
 clears it, and `ingest.ChooseCurrent` passes over a pending version, so an import that fails
 after that point keeps a version that can still be current.
 
-In the SPA, the upload queue is in the notification centre (`components/notifications/`). It is
-mounted above `<Routes>` so that uploads survive navigation.
+In the SPA, the upload queue is in `components/notifications/NotificationProvider.tsx`. It is
+mounted above `<Routes>` so that uploads survive navigation. An upload opens the uploads dialog,
+which shows its progress and stays open until it is closed. The rail's Uploads item counts what is
+uploading or queued, and shows only while there is something. A finished or failed upload goes to
+the notification centre. A pack that stops part way stays in the queue and reopens the dialog.
 
 ### Custom packs
 
@@ -240,7 +243,7 @@ archives in a mixed drop.
 
 The browser opens a pack session with a manifest before sending file bytes. Each entry
 records its relative path and size. Small files stream in one request. From 256 MiB,
-the browser uses the resumable upload transport. The same notification queue holds
+the browser uses the resumable upload transport. The same upload queue holds
 both kinds of import and limits transfers to three per tab.
 
 Pack sessions belong to the initiating member and library. A verified manifest entry
@@ -430,7 +433,9 @@ carries `library_id`, and a server-level event carries `NULL`. Diffs use `audit.
   each ticked tag is a repeated `tag`, sent to the API as a repeated `tag_path`).
   Library opens in Browse, with an asset count for each curated category and a mosaic
   for each populated subcategory. A category with assets and no populated subcategories
-  gets a mosaic of its own. The toolbar’s View menu holds Browse, Everything and sort order.
+  gets a mosaic of its own. Above the categories, Recently uploaded lists the assets added or
+  given a new version in the last day (`added_within=24h`). `view=browse` keeps Browse on screen
+  behind an open asset. The toolbar’s View menu holds Browse, Everything and sort order.
   The asset grid shows its total beside pagination. The `category` parameter identifies a curated category or
   subcategory. Its tag paths go to the API as repeated `category_path` values, which
   match any of those paths or their descendants and intersect with the user's tag filters.
