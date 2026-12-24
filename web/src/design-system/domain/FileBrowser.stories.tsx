@@ -12,6 +12,7 @@ import { FileSelectionBar } from "./FileSelectionBar";
 import { FilePlaceholder, FileThumb } from "./FileThumb";
 import { FileTreeSidebar } from "./FileTreeSidebar";
 import { FileGlyph } from "./FileGlyph";
+import type { FilePlayback } from "./PlaybackIcon";
 import { FILE_TYPE_META, type FileType } from "./fileTypes";
 import {
   buildFileTree,
@@ -193,6 +194,36 @@ export const ListView: Story = {
       files={ALL_FILES.slice(0, 6)}
       showPath
     />
+  ),
+};
+
+const SOUNDS: { file: FlatFile; playback: FilePlayback }[] = [
+  { file: { ...f("Sword_Clash_01.wav", "audio", 48_000), dir: ["Sounds"] }, playback: "idle" },
+  { file: { ...f("Tavern_Loop.ogg", "audio", 9_400_000), dir: ["Sounds"] }, playback: "loading" },
+  {
+    file: {
+      ...f("Footsteps_On_Wet_Gravel_Long_Reverb_Tail_07.wav", "audio", 96_000),
+      dir: ["Sounds"],
+    },
+    playback: "playing",
+  },
+];
+
+/** Sounds play from the tile or the row, and the details button opens the panel. */
+export const Sounds: Story = {
+  parameters: { layout: "padded" },
+  render: () => (
+    <div className="flex flex-col gap-6">
+      <div className="grid grid-cols-[repeat(auto-fill,150px)] gap-3">
+        {SOUNDS.map(({ file, playback }) => (
+          <FileCard key={file.name} node={file} playback={playback} />
+        ))}
+      </div>
+      <FileBrowserList
+        files={SOUNDS.map(({ file }) => file)}
+        playbackOf={(file) => SOUNDS.find((sound) => sound.file.name === file.name)?.playback}
+      />
+    </div>
   ),
 };
 

@@ -334,6 +334,10 @@ licence is saved as `custom`, because `StatusFor` ignores the attributes of an `
   `preview` queue. `asset_files.preview_status` moves through `unsupported` | `queued` |
   `processing` | `done` | `failed`. A re-render keeps the old derivative until the new one is done.
   A failed file records why in `asset_files.preview_error`, which the file panel shows.
+- Sounds have no backend preview. The file browser plays the original file when its tile or row is
+  clicked (`web/src/components/filebrowser/soundPlayer.ts`). Sounds up to 10 MiB are fetched as they
+  scroll into view and kept in a 128 MiB cache in the browser; a larger one is fetched when it is
+  played. Files the browser can't decode, such as AIFF, are not playable.
 
 `internal/imaging` is the shared decoder. It rejects any image above its pixel ceiling.
 `DecodeScaled` decodes and scales in one call, under a memory budget the whole process shares

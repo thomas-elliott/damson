@@ -25,6 +25,7 @@ import {
   pathKey,
   type FileBrowserView,
   type FileNode,
+  type FilePlayback,
   type FileType,
   type FlatFile,
   type FolderNode,
@@ -48,6 +49,7 @@ import { useSavedFlash } from "@/hooks/useSavedFlash";
 import { PackEditList } from "./PackEditList";
 import { FilePreviewPane } from "./FilePreviewPane";
 import { downloadFile, useFileThumbUrl } from "./useFileObjectUrl";
+import { useSoundPreview } from "./useSoundPreview";
 
 // Flat search/filter results are capped so a pathological pack can't render
 // tens of thousands of cards. Folder navigation is naturally bounded by the
@@ -156,6 +158,7 @@ export function FileBrowser({
   const resultsMode = query.trim() !== "" || types.size > 0;
   const targetFolder = resultsMode ? [] : path;
   const {
+    rootRef: listingRef,
     getRootProps,
     getInputProps,
     isDragActive,
@@ -232,6 +235,13 @@ export function FileBrowser({
     ? listingFiles.findIndex((f) => pathKey(f.dir, f.name) === openKey)
     : -1;
 
+  const { playbackOf, toggle: togglePlay } = useSoundPreview({
+    files: listingFiles,
+    rootRef: listingRef,
+    view,
+    enabled: !draft,
+  });
+
   const create = useCreateSubsetVersion();
   const requeueFile = useRequeueFilePreview();
   const { saved, flash } = useSavedFlash(2200);
@@ -259,6 +269,10 @@ export function FileBrowser({
     setTypes(new Set());
   };
   const open = (file: { name: string; dir: string[] }) => setOpenKey(pathKey(file.dir, file.name));
+  const play = (file: FlatFile) => {
+    togglePlay(file);
+    if (openKey) open(file);
+  };
   const toggleSelect = (file: { name: string; dir: string[] }) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -702,6 +716,8 @@ export function FileBrowser({
                       selected={selected.has(key)}
                       open={openKey === key}
                       pathLabel={resultsMode ? file.dir.join("/") : undefined}
+                      playback={playbackOf(file)}
+                      onPlay={() => play(file)}
                       onOpen={() => open(file)}
                       onSelect={() => toggleSelect(file)}
                     />
@@ -717,6 +733,8 @@ export function FileBrowser({
                 onOpenFolder={(name) => navigate([...path, name])}
                 onOpenFile={(file) => open(file)}
                 onSelectFile={(file) => toggleSelect(file)}
+                playbackOf={playbackOf}
+                onPlayFile={play}
               />
             )}
             {truncated && (
@@ -782,6 +800,8 @@ function BrowserFileCard({
   selected,
   open: isOpen,
   pathLabel,
+  playback,
+  onPlay,
   onOpen,
   onSelect,
 }: {
@@ -789,17 +809,22 @@ function BrowserFileCard({
   selected: boolean;
   open: boolean;
   pathLabel?: string;
+  playback?: FilePlayback;
+  onPlay: () => void;
   onOpen: () => void;
   onSelect: () => void;
 }) {
   const imageUrl = useFileThumbUrl(file);
   return (
     <FileCard
+      data-file-key={pathKey(file.dir, file.name)}
       node={file}
       imageUrl={imageUrl}
       selected={selected}
       open={isOpen}
       pathLabel={pathLabel}
+      playback={playback}
+      onPlay={onPlay}
       onOpen={onOpen}
       onSelect={onSelect}
     />
