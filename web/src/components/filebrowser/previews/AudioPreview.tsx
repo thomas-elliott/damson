@@ -3,6 +3,7 @@ import { Pause, Play } from "lucide-react";
 import WaveSurfer from "wavesurfer.js";
 
 import type { FileNode } from "@/design-system";
+import { claimPlayback, releasePlayback } from "@/lib/exclusivePlayback";
 
 import { useObjectUrl } from "../useFileObjectUrl";
 import { audioMime } from "./previewKind";
@@ -36,11 +37,16 @@ export default function AudioPreview({ node }: { node: FileNode }) {
     });
     wsRef.current = ws;
     ws.on("ready", () => setReady(true));
-    ws.on("play", () => setPlaying(true));
+    const stop = () => ws.pause();
+    ws.on("play", () => {
+      claimPlayback(stop);
+      setPlaying(true);
+    });
     ws.on("pause", () => setPlaying(false));
     ws.on("finish", () => setPlaying(false));
     ws.on("error", () => setFailed(true));
     return () => {
+      releasePlayback(stop);
       ws.destroy();
       wsRef.current = null;
       setReady(false);

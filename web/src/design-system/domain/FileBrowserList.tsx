@@ -1,11 +1,13 @@
-import { Folder } from "lucide-react";
+import { Folder, Info } from "lucide-react";
 
+import { IconButton } from "@/design-system/primitives/IconButton";
 import { cn } from "@/design-system/utils";
 import { formatBytes } from "@/design-system/utils/format";
 
 import { FileGlyph } from "./FileGlyph";
 import { fileTypeMeta } from "./fileTypes";
 import { countFiles, type FlatFile, type FolderNode } from "./fileTree";
+import { PlaybackIcon, playbackLabel, type FilePlayback } from "./PlaybackIcon";
 
 export interface FileBrowserListProps {
   /** Folders in the current directory (hidden in results mode). */
@@ -19,6 +21,13 @@ export interface FileBrowserListProps {
   onOpenFolder?: (name: string) => void;
   onOpenFile?: (file: FlatFile) => void;
   onSelectFile?: (file: FlatFile) => void;
+  /**
+   * The state of a sound that can be played in place, or undefined for any
+   * other file. A click on a playable row calls `onPlayFile`, and its details
+   * button calls `onOpenFile`.
+   */
+  playbackOf?: (file: FlatFile) => FilePlayback | undefined;
+  onPlayFile?: (file: FlatFile) => void;
   className?: string;
 }
 
@@ -31,6 +40,8 @@ export function FileBrowserList({
   onOpenFolder,
   onOpenFile,
   onSelectFile,
+  playbackOf,
+  onPlayFile,
   className,
 }: FileBrowserListProps) {
   return (
@@ -68,12 +79,15 @@ export function FileBrowserList({
         {files.map((file) => {
           const key = [...file.dir, file.name].join("/");
           const isSelected = selected?.has(key) ?? false;
+          const playback = playbackOf?.(file);
           return (
             <tr
               key={`x/${key}`}
+              data-file-key={key}
               aria-selected={isSelected || undefined}
               onClick={(e) => {
                 if (e.shiftKey || e.metaKey || e.ctrlKey) onSelectFile?.(file);
+                else if (playback) onPlayFile?.(file);
                 else onOpenFile?.(file);
               }}
               className={cn(
@@ -84,13 +98,40 @@ export function FileBrowserList({
             >
               <td className="px-2.5 py-1.5">
                 <div className="flex items-center gap-2">
-                  <FileGlyph
-                    ftype={file.ftype}
-                    size={14}
-                    strokeWidth={1.5}
-                    className="shrink-0 text-subtle-foreground"
-                  />
+                  {playback ? (
+                    <IconButton
+                      size="sm"
+                      aria-label={playbackLabel(playback, file.name)}
+                      className={cn(
+                        "-my-1.5 -ml-1.5",
+                        playback !== "idle" &&
+                          "bg-primary text-primary-foreground hover:bg-primary-hover hover:text-primary-foreground",
+                      )}
+                    >
+                      <PlaybackIcon playback={playback} />
+                    </IconButton>
+                  ) : (
+                    <FileGlyph
+                      ftype={file.ftype}
+                      size={14}
+                      strokeWidth={1.5}
+                      className="shrink-0 text-subtle-foreground"
+                    />
+                  )}
                   <span className="truncate font-medium text-foreground">{file.name}</span>
+                  {playback && (
+                    <IconButton
+                      size="sm"
+                      aria-label={`Details for ${file.name}`}
+                      className="-my-1.5 ml-auto"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenFile?.(file);
+                      }}
+                    >
+                      <Info />
+                    </IconButton>
+                  )}
                 </div>
               </td>
               <td className="px-2.5 py-1.5">{fileTypeMeta(file.ftype).label}</td>

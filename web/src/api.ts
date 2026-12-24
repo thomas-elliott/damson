@@ -141,12 +141,16 @@ export async function fetchMaybeJson<T = unknown>(
 // `<img src>` can neither authenticate nor render. Fetching the bytes here and
 // re-typing the Blob with a known image MIME lets the caller build a safe
 // object URL for inline preview. `mimeType` overrides the Blob's type.
-export async function fetchBlob(url: string, mimeType?: string): Promise<Blob> {
+export async function fetchBlob(
+  url: string,
+  mimeType?: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
   const hdrs = await authHeader();
-  let res = await fetch(url, { headers: hdrs });
+  let res = await fetch(url, { headers: hdrs, signal });
   if (res.status === 401) {
     if (await renewOrReject()) {
-      res = await fetch(url, { headers: { ...hdrs, ...(await authHeader()) } });
+      res = await fetch(url, { headers: { ...hdrs, ...(await authHeader()) }, signal });
     }
     if (res.status === 401) throw new AuthRedirectError();
   }

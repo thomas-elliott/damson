@@ -12,6 +12,7 @@ export * from "./FileGlyph";
 export * from "./FilePreview";
 export * from "./FileSelectionBar";
 export * from "./FileThumb";
+export * from "./PlaybackIcon";
 export * from "./FileTreeSidebar";
 export * from "./fileTree";
 export * from "./fileTypes";
