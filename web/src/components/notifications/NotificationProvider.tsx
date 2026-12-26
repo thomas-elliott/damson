@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { ApiError, isUploadAbortedError, uploadFile } from "@/api";
+import { ApiError, isAuthRedirectError, isUploadAbortedError, uploadFile } from "@/api";
 import { useDeleteAsset } from "@/hooks/useMutations";
 import {
   CHUNKED_UPLOAD_THRESHOLD,
@@ -98,6 +98,13 @@ const READ_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Cap in-flight uploads so a large drop doesn't fire N requests at once and
 // saturate the proxy into 502s; the rest queue.
 const MAX_CONCURRENT_UPLOADS = 3;
+const REFUSED_STATUSES = [400, 403, 409, 413];
+
+function signInMessage(transient: boolean): string {
+  return transient
+    ? "Couldn't reach your sign-in provider to renew your sign-in. Try again in a moment."
+    : "Your sign-in expired. Sign in from another tab, then retry. If you sign in here instead, add the file again to carry on from where it stopped.";
+}
 
 function newId(): string {
   try {
@@ -136,7 +143,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const controllers = useRef(new Map<string, AbortController>());
   const uploadQueue = useRef<Array<{ id: string; start: () => void }>>([]);
   const activeUploads = useRef(0);
-  const packActions = useRef(new Map<string, { retry: () => void; cancel: () => void }>());
+  const uploadActions = useRef(new Map<string, { retry: () => void; cancel: () => void }>());
   const actionHandlers = useRef(new Map<string, () => void>());
 
   const pumpQueue = useCallback(() => {
@@ -190,33 +197,29 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const runUpload = useCallback(
     (file: File, assetId?: number, onUploaded?: () => void) => {
       const id = newId();
-      const controller = new AbortController();
-      controllers.current.set(id, controller);
       setUploads((prev) => [
         ...prev,
         { id, filename: file.name, size: file.size, progress: 0, queued: true },
       ]);
 
-      const setProgress = (p: number) =>
-        setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, progress: p } : u)));
+      const update = (patch: Partial<Upload>) =>
+        setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, ...patch } : u)));
+      const setProgress = (progress: number) => update({ progress });
       const chunked = file.size >= CHUNKED_UPLOAD_THRESHOLD;
+      const knownSHA: { value?: string } = {};
 
-      const start = () => {
-        setUploads((prev) =>
-          prev.map((u) =>
-            u.id === id ? { ...u, queued: false, phase: chunked ? "hashing" : "uploading" } : u,
-          ),
-        );
+      const start = (signal: AbortSignal) => {
+        update({ queued: false, phase: chunked && !knownSHA.value ? "hashing" : "uploading" });
         const transfer = chunked
           ? uploadFileChunked({
               file,
               assetId,
-              signal: controller.signal,
-              onPhase: (phase) =>
-                setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, phase } : u))),
+              signal,
+              onPhase: (phase) => update({ phase }),
               onProgress: setProgress,
+              knownSHA,
             })
-          : uploadFile("/api/imports", file, setProgress, controller.signal, assetId);
+          : uploadFile("/api/imports", file, setProgress, signal, assetId);
         void transfer
           .then((resp) => {
             const uploadedTo = assetId ?? resp.asset_id;
@@ -258,11 +261,21 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           .catch((err: unknown) => {
             if (isUploadAbortedError(err)) {
               setUploads((prev) => prev.filter((u) => u.id !== id));
-              if (chunked) void cancelChunkedUpload(file);
+              if (chunked) void cancelChunkedUpload(file, assetId);
               return;
             }
             const duplicate = err instanceof ApiError && err.status === 409;
             const message = err instanceof Error ? err.message : "upload failed";
+            const refused = err instanceof ApiError && REFUSED_STATUSES.includes(err.status);
+            if (chunked && !refused) {
+              uploadActions.current.set(id, { retry: enqueue, cancel: discard });
+              update({
+                error: isAuthRedirectError(err) ? signInMessage(err.transient) : message,
+                retryable: true,
+              });
+              setUploadsOpen(true);
+              return;
+            }
             finishUpload({ id, filename: file.name, size: file.size, error: message });
             pushNotification({
               tone: duplicate ? "warn" : "error",
@@ -280,10 +293,22 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           });
       };
 
-      uploadQueue.current.push({ id, start });
-      pumpQueue();
+      const discard = () => {
+        uploadActions.current.delete(id);
+        setUploads((prev) => prev.filter((u) => u.id !== id));
+        void cancelChunkedUpload(file, assetId);
+      };
+      const enqueue = () => {
+        uploadActions.current.delete(id);
+        const controller = new AbortController();
+        controllers.current.set(id, controller);
+        update({ queued: true, error: undefined, retryable: false });
+        uploadQueue.current.push({ id, start: () => start(controller.signal) });
+        pumpQueue();
+      };
+      enqueue();
     },
-    [deleteAsset, finishUpload, pushNotification, queryClient, pumpQueue],
+    [deleteAsset, finishUpload, pushNotification, queryClient, pumpQueue, setUploadsOpen],
   );
   useEffect(() => {
     runUploadRef.current = runUpload;
@@ -312,7 +337,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       const update = (patch: Partial<Upload>) =>
         setUploads((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
       const remove = () => {
-        packActions.current.delete(id);
+        uploadActions.current.delete(id);
         setUploads((prev) => prev.filter((item) => item.id !== id));
       };
       const closeSession = () => {
@@ -382,7 +407,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           )
           .then((result) => {
             if (signal.aborted) return;
-            packActions.current.delete(id);
+            uploadActions.current.delete(id);
             finishUpload({
               id,
               filename: request.name,
@@ -418,7 +443,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           });
       };
 
-      packActions.current.set(id, { retry: run, cancel });
+      uploadActions.current.set(id, { retry: run, cancel });
       setUploads((prev) => [
         ...prev,
         {
@@ -436,7 +461,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     [finishUpload, pumpQueue, pushNotification, queryClient, setUploadsOpen],
   );
 
-  const retryUpload = useCallback((id: string) => packActions.current.get(id)?.retry(), []);
+  const retryUpload = useCallback((id: string) => uploadActions.current.get(id)?.retry(), []);
 
   const runAction = useCallback((id: string) => {
     const handler = actionHandlers.current.get(id);
@@ -450,9 +475,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const cancelUpload = useCallback((id: string) => {
-    const pack = packActions.current.get(id);
-    if (pack) {
-      pack.cancel();
+    const actions = uploadActions.current.get(id);
+    if (actions) {
+      actions.cancel();
       return;
     }
     controllers.current.get(id)?.abort();
@@ -468,7 +493,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const cancelAllUploads = useCallback(() => {
     uploadQueue.current = [];
-    packActions.current.forEach((pack) => pack.cancel());
+    uploadActions.current.forEach((actions) => actions.cancel());
     controllers.current.forEach((c) => c.abort());
     controllers.current.clear();
     setUploads([]);

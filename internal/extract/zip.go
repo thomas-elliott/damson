@@ -96,11 +96,11 @@ func (e *ZipExtractor) Extract(ctx context.Context, r io.Reader) (*UnityResult, 
 		seen[rel] = true
 		usize := int64(f.UncompressedSize64)
 		if usize > maxEntry {
-			return nil, fmt.Errorf("extract: entry %q exceeds per-entry cap", f.Name)
+			return nil, entryTooLarge(f.Name, maxEntry)
 		}
 		totalBytes += usize
 		if totalBytes > maxTotal {
-			return nil, fmt.Errorf("extract: total size exceeds cap (>%d bytes)", maxTotal)
+			return nil, archiveTooLarge(maxTotal)
 		}
 
 		rc, oerr := f.Open()
@@ -115,7 +115,7 @@ func (e *ZipExtractor) Extract(ctx context.Context, r io.Reader) (*UnityResult, 
 		// UncompressedSize64 above is only the declared size; the streamed
 		// bytes are the real guard against a lying central directory (zip bomb).
 		if wsize > maxEntry {
-			return nil, fmt.Errorf("extract: entry %q exceeds per-entry cap", f.Name)
+			return nil, entryTooLarge(f.Name, maxEntry)
 		}
 
 		result.Files = append(result.Files, UnityFile{

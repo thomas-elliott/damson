@@ -239,16 +239,36 @@ func TestQueue_ImportTransientErrorRetries(t *testing.T) {
 	}
 }
 
-// TestWorkerTimeouts proves the per-queue job timeout is wired from config onto
-// the workers.
+// TestWorkerTimeouts proves each kind's own timeout ends its jobs, and that
+// River waits only rescueMargin past it to call a job dead: a long import
+// timeout must not hold up a preview whose process died.
 func TestWorkerTimeouts(t *testing.T) {
 	iw := &worker[ImportArgs]{kind: importKind(nil, ingest.Deps{}, 1, 7*time.Minute)}
-	if got := iw.Timeout(nil); got != 7*time.Minute {
-		t.Fatalf("import worker timeout: got %v, want 7m", got)
+	if got, want := iw.Timeout(nil), 7*time.Minute+rescueMargin; got != want {
+		t.Fatalf("import given up for dead after %v, want %v", got, want)
 	}
 	pw := &worker[PreviewArgs]{kind: previewKind(nil, preview.Deps{}, 1, 3*time.Minute)}
-	if got := pw.Timeout(nil); got != 3*time.Minute {
-		t.Fatalf("preview worker timeout: got %v, want 3m", got)
+	if got, want := pw.Timeout(nil), 3*time.Minute+rescueMargin; got != want {
+		t.Fatalf("preview given up for dead after %v, want %v", got, want)
+	}
+
+	var left time.Duration
+	iw.kind.run = func(ctx context.Context, _ ImportArgs) error {
+		deadline, _ := ctx.Deadline()
+		left = time.Until(deadline)
+		return nil
+	}
+	if err := iw.Work(context.Background(), &river.Job[ImportArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+		t.Fatal(err)
+	}
+	if left <= 6*time.Minute || left > 7*time.Minute {
+		t.Fatalf("a job started with %v to run, want its 7m timeout", left)
+	}
+}
+
+func TestRescueAfterFollowsTheShortestTimeout(t *testing.T) {
+	if got, want := rescueAfter(3*time.Hour, 5*time.Minute), 5*time.Minute+rescueMargin; got != want {
+		t.Errorf("a five-minute preview is looked at after %v, want %v", got, want)
 	}
 }
 

@@ -203,7 +203,9 @@ Ordinary imports use one of two transports, which share `import_create.go`:
   `file` part.
 - A chunked, resumable upload goes to `/api/imports/uploads`. The client declares the SHA-256 up
   front, the chunks arrive in sequence, and the running hash state is persisted so that chunks can
-  land on different pods.
+  land on different pods. A client that loses a reply asks the session what arrived before it sends
+  anything again. A complete holds the session's row lock until the import is recorded, and carries
+  on if its client leaves, so a repeated complete waits and gets the first one's result.
 
 Clients pick the transport by size. The handler creates the asset, version and import rows, stores
 the bytes, then enqueues an `import` job in the transaction that records them.
@@ -232,7 +234,8 @@ In the SPA, the upload queue is in `components/notifications/NotificationProvide
 mounted above `<Routes>` so that uploads survive navigation. An upload opens the uploads dialog,
 which shows its progress and stays open until it is closed. The rail's Uploads item counts what is
 uploading or queued, and shows only while there is something. A finished or failed upload goes to
-the notification centre. A pack that stops part way stays in the queue and reopens the dialog.
+the notification centre. A pack or a chunked upload that stops part way stays in the queue and
+reopens the dialog. Its Retry carries on from the last chunk the server stored.
 
 ### Custom packs
 
@@ -385,7 +388,7 @@ A cancelled job is snoozed: it runs again at the next start without counting an 
 preview puts the file it was rendering back to `queued`. A shutdown is therefore not a death.
 
 A job still running when its process dies stays `running` until River's rescuer retries it, five
-minutes after the longest job timeout, and records the death in the job's errors. River cannot tell
+minutes after its kind's timeout, and records the death in the job's errors. River cannot tell
 a dead job from a live one, so the margin gives a job whose timeout has fired time to return. An
 import or store lookup that has died with the process twice is marked failed instead of run again.
 Previews count deaths per file instead, in `asset_files.preview_interruptions`: the boot sweep fails
@@ -463,8 +466,9 @@ carries `library_id`, and a server-level event carries `NULL`. Diffs use `audit.
 - API calls go through `fetchJson` / `fetchMaybeJson` / `fetchBlob` in `src/api.ts`. These attach
   the bearer, renew once on a 401, and throw `ApiError`.
 - The SPA reads the auth mode from `GET /api/auth/mode` (`useAuthMode()`), and `AuthGuard` gates
-  the app. OIDC uses `oidc-client-ts`, and local mode keeps its JWT in `localStorage`. Logout is
-  local only.
+  the app. OIDC uses `oidc-client-ts`, and local mode keeps its JWT in `localStorage`. Logout
+  revokes the OIDC refresh token but leaves the IdP session alone. Tabs share one refresh token, so
+  `SharedUserManager` (`lib/oidc.ts`) renews under a browser lock.
 - Sign-in returns to the page that was asked for. `AuthGuard` passes it to `/login` in router state,
   and to the IdP round trip as the `oidc-client-ts` sign-in state, which `LoginCallbackPage` reads
   back. Both go through `safeReturnTo` (`lib/returnTo.ts`), which honours only paths inside the app

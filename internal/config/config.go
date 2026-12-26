@@ -41,6 +41,7 @@ type Config struct {
 	OIDCIssuerURL string
 	OIDCClientID  string
 	OIDCAudience  string
+	OIDCScope     string
 
 	// Local mode
 	JWTSigningKey      []byte
@@ -75,9 +76,12 @@ type Config struct {
 	// process may hold at once, across thumbnails and previews.
 	DecodeMemoryMiB int
 
+	// MaxUnpackedGiB is the most, in GiB, that one archive may unpack to.
+	MaxUnpackedGiB int
+
 	// ImportJobTimeout / PreviewJobTimeout bound how long a single job may run
-	// before its context is cancelled. Unset (zero) means the queue default
-	// (30 min). Imports can be multi-GB, hence the generous default.
+	// before its context is cancelled. Unset (zero) means the queue default:
+	// 3 hours for an import, 30 minutes for a preview.
 	ImportJobTimeout  time.Duration
 	PreviewJobTimeout time.Duration
 
@@ -136,6 +140,7 @@ func Load() (Config, error) {
 		ImportQueueWorkers:    l.positiveInt("DAMSON_IMPORT_QUEUE_WORKERS", runtime.GOMAXPROCS(0)),
 		PreviewQueueWorkers:   l.positiveInt("DAMSON_PREVIEW_QUEUE_WORKERS", runtime.GOMAXPROCS(0)),
 		DecodeMemoryMiB:       l.positiveInt("DAMSON_DECODE_MEMORY_MIB", defaultDecodeMemoryMiB),
+		MaxUnpackedGiB:        l.positiveInt("DAMSON_MAX_UNPACKED_GIB", defaultMaxUnpackedGiB),
 		ImportJobTimeout:      l.duration("DAMSON_IMPORT_JOB_TIMEOUT", 0),
 		PreviewJobTimeout:     l.duration("DAMSON_PREVIEW_JOB_TIMEOUT", 0),
 		AuditPurgeInterval:    l.duration("DAMSON_AUDIT_PURGE_INTERVAL", defaultAuditPurgeInterval),
@@ -150,6 +155,7 @@ func Load() (Config, error) {
 		cfg.OIDCIssuerURL = l.mustGetEnv("DAMSON_OIDC_ISSUER_URL")
 		cfg.OIDCClientID = l.mustGetEnv("DAMSON_OIDC_CLIENT_ID")
 		cfg.OIDCAudience = l.mustGetEnv("DAMSON_OIDC_AUDIENCE")
+		cfg.OIDCScope = getenv("DAMSON_OIDC_SCOPE", "openid profile email offline_access")
 	case AuthModeLocal:
 		// DAMSON_JWT_SIGNING_KEY is honoured verbatim when set; otherwise
 		// main.go falls back to reading (or generating) JWTKeyFile. This
@@ -295,6 +301,8 @@ const (
 	// no preview at it, and 16-bit TIFFs and 8K TGAs get neither preview nor
 	// thumbnail.
 	defaultDecodeMemoryMiB = 1024
+
+	defaultMaxUnpackedGiB = 10
 )
 
 // parseList splits a comma-separated value, dropping blank entries.

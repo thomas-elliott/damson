@@ -31,6 +31,9 @@ func TestAuthMode_OIDC(t *testing.T) {
 	if body.OIDC.Authority != "https://auth.example.com" || body.OIDC.ClientID != "damson" {
 		t.Fatalf("oidc: got %+v, want authority=https://auth.example.com client_id=damson", body.OIDC)
 	}
+	if body.OIDC.Scope != "openid email offline_access" {
+		t.Fatalf("oidc scope: got %q, want the configured one", body.OIDC.Scope)
+	}
 }
 
 func TestAuthMode_Local_NeedsBootstrap(t *testing.T) {

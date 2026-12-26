@@ -169,15 +169,16 @@ Either way the account becomes `sysadmin` and gets a library named "Personal".
 Set `DAMSON_AUTH_MODE=oidc` and Damson verifies id_tokens from your identity
 provider instead of issuing its own. The local login form and the
 `/api/auth/login`, `/api/auth/bootstrap` and `/api/auth/refresh` endpoints are
-not registered; session renewal is the IdP's silent-renew flow.
+not registered.
 
-All three variables are required in OIDC mode, and an empty one fails startup:
+In OIDC mode an empty required variable fails startup:
 
 | Variable | Default | Required | What it does |
 |---|---|---|---|
 | `DAMSON_OIDC_ISSUER_URL` | — | **In OIDC mode** | Your IdP's issuer URL, e.g. `https://auth.example.com/realms/studio`. Damson fetches the discovery document from it at startup. |
 | `DAMSON_OIDC_CLIENT_ID` | — | **In OIDC mode** | The public client id you registered for Damson. |
 | `DAMSON_OIDC_AUDIENCE` | — | **In OIDC mode** | The audience claim Damson requires on an incoming id_token. Usually the same string as the client id. |
+| `DAMSON_OIDC_SCOPE` | `openid profile email offline_access` | No | The scopes requested at sign-in, separated by spaces. See [Session renewal](#session-renewal) before removing `offline_access`. |
 
 #### Startup
 
@@ -205,33 +206,33 @@ https://damson.example.com/auth/callback
 
 as the redirect URI, substituting the origin your users type. You do not need a
 post-logout redirect URI: signing out clears the browser's stored session
-locally and never calls the IdP's `end_session` endpoint, so you stay signed in
-at the IdP.
+and revokes its refresh token, but never calls the IdP's `end_session` endpoint,
+so you stay signed in at the IdP.
 
-The client requests the scopes `openid profile email`. Damson verifies the
-id_token (not the access token) and reads the `email`, `email_verified` and
-`name` claims from it, so your IdP must put those in the id_token, not only on
-the userinfo endpoint.
+Damson verifies the id_token (not the access token) and reads the `email`,
+`email_verified` and `name` claims from it, so your IdP must put those in the
+id_token, not only on the userinfo endpoint.
 
-#### Silent renewal does not work
+#### Session renewal
 
-No IdP setting fixes this. The SPA is built to renew tokens in the background:
-it registers the same `/auth/callback` URI as its silent-renew target and loads
-it in a hidden iframe. Damson blocks that hop itself. Every response carries
-`X-Frame-Options: DENY` and a CSP containing `frame-ancestors 'none'` (the
-`securityHeaders` middleware in `cmd/server/main.go`), and the SPA fallback
-serves `/auth/callback` behind that middleware, so the browser refuses to render
-it in the iframe. Both headers block framing unconditionally, including
-same-origin, so nothing in the IdP or in Damson's configuration changes this.
+The web UI renews a session with a refresh token, so your IdP must issue one to
+this client:
 
-Sessions are therefore not extended in the background. When the id_token
-expires, the next API call fails to renew and the user is sent back through the
-IdP for an interactive sign-in. If their IdP session is still live this is a
-quick redirect, but it is a page navigation and any unsaved state in the tab is
-lost. Set your token lifetime with that in mind.
+- Allow the refresh token grant for the client.
+- Allow the `offline_access` scope, which Damson requests by default.
+- Return a new id_token when a refresh token is used. Damson sends the id_token
+  to its API, so a renewal without one does not extend the session.
 
-Registering the redirect URI above is still required: it is the interactive
-sign-in target. You do not need to permit `prompt=none` for Damson today.
+If your IdP rejects `offline_access`, set `DAMSON_OIDC_SCOPE` without it. Then
+nothing renews the session: when the id_token expires, the user goes back
+through the IdP, and a large upload stops until they sign in again.
+
+The refresh token is kept in the browser's `localStorage`, like the id_token.
+Limit its lifetime in your IdP. Signing out revokes it if the IdP has a
+revocation endpoint.
+
+People already signed in when you allow this get a refresh token the next time
+they sign in.
 
 #### Identity matching
 
@@ -349,13 +350,14 @@ the next boot. Most deployments never change these defaults.
 | `DAMSON_IMPORT_QUEUE_WORKERS` | number of CPUs | No | Concurrent import jobs (extract, thumbnail, enrich). Must be a whole number above zero. |
 | `DAMSON_PREVIEW_QUEUE_WORKERS` | number of CPUs | No | Concurrent preview-rendering jobs. Must be a whole number above zero. |
 | `DAMSON_DECODE_MEMORY_MIB` | `1024` | No | Memory, in MiB, that image decodes for thumbnails and previews may hold at once, whatever the worker counts. A decode waits for its share; an image that needs more than all of it gets no thumbnail or preview. At 1024, 8K JPEG, PNG and TIFF textures of 8 bits a channel get both, except progressive JPEGs without chroma subsampling. 8K PNGs and TIFFs of 16 bits a channel get no preview, and 16-bit TIFFs and 8K TGAs get neither. Must be a whole number above zero. |
-| `DAMSON_IMPORT_JOB_TIMEOUT` | `30m` | No | How long one import job may run before its context is cancelled. Go duration string. |
+| `DAMSON_MAX_UNPACKED_GIB` | `10` | No | The most, in GiB, that one `.unitypackage` or `.zip` may unpack to. The same limit covers any one file inside it. An archive over it fails its import. Must be a whole number above zero. |
+| `DAMSON_IMPORT_JOB_TIMEOUT` | `3h` | No | How long one import job may run before its context is cancelled. An import cut off by a crash is retried five minutes after this. Go duration string. |
 | `DAMSON_PREVIEW_JOB_TIMEOUT` | `30m` | No | Same, for one preview job. |
 | `DAMSON_STORE_LOOKUP_INTERVAL` | `2s` | No | Minimum gap between two requests to the same storefront, across all callers. |
 
 Lower the worker counts on a small machine: extraction is CPU- and IO-heavy.
-Raise `DAMSON_IMPORT_JOB_TIMEOUT` if you import multi-gigabyte packages over slow
-storage. Keep `DAMSON_STORE_LOOKUP_INTERVAL` as a courtesy floor toward
+A `.zip` is copied to the container's temporary directory before it is unpacked,
+so leave room there for the largest one you import. Keep `DAMSON_STORE_LOOKUP_INTERVAL` as a courtesy floor toward
 storefronts you do not own; lowering it risks rate limiting or a block.
 
 Durations are Go duration strings (`30m`, `24h`, `90s`, `1h30m`). A value that

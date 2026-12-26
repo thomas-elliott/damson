@@ -31,11 +31,10 @@ Extraction refuses an archive that exceeds any of:
 
 | Cap | Limit |
 |---|---|
-| One file, uncompressed | 2 GiB |
-| All files in the package | 8 GiB |
+| All files in the package, uncompressed | 10 GiB, set by `DAMSON_MAX_UNPACKED_GIB` |
 | Entries in the tar | 200,000 |
 
-Hitting one fails the import at the `extracting` stage with a message naming the cap. These are zip-bomb guards and cannot be set from the environment or Settings. A legitimate pack that trips one needs a code change.
+Hitting one fails the import at the `extracting` stage with a message naming the cap. These are zip-bomb guards. If a legitimate pack trips the size cap, raise [`DAMSON_MAX_UNPACKED_GIB`](../configuration.md#background-jobs), restart the server and retry the import. The entry cap is fixed.
 
 The server-wide **Max upload bytes** (64 GiB by default, under **Settings → Server settings**) caps the transfer and applies before these.
 

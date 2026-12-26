@@ -2,8 +2,10 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -293,6 +295,17 @@ func TestChunkedUpload_ChunkOrdering(t *testing.T) {
 		}
 	})
 
+	t.Run("a replayed chunk is read to the end before it is answered", func(t *testing.T) {
+		body := bytes.NewReader(payload[0:8])
+		req := httptest.NewRequest(http.MethodPut, chunkPath(session.UploadID, 0), body)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		requireStatus(t, w, http.StatusOK)
+		if body.Len() != 0 {
+			t.Errorf("%d bytes left unread; closing on a client still sending can lose the reply", body.Len())
+		}
+	})
+
 	t.Run("a chunk of the wrong size is refused", func(t *testing.T) {
 		w := putChunk(r, chunkPath(session.UploadID, 1), payload[8:12])
 		requireStatus(t, w, http.StatusBadRequest)
@@ -311,6 +324,196 @@ func TestChunkedUpload_ChunkOrdering(t *testing.T) {
 		w := performRequest(r, http.MethodPost, "/api/imports/uploads/"+itoa(session.UploadID)+"/complete", nil)
 		requireStatus(t, w, http.StatusConflict)
 	})
+}
+
+func TestChunkedUpload_CompletesAfterAnInterruptedComplete(t *testing.T) {
+	h, db, store := newChunkedHandler(t)
+	u := seedUser(t, db, "librarian@example.com")
+	_ = seedLibraryAndSwitch(t, h, u)
+	r := setupRouter(h, u)
+
+	payload := []byte("published, then interrupted")
+	w, session := openSession(t, r, map[string]any{
+		"filename":   "Interrupted.unitypackage",
+		"size_bytes": len(payload),
+		"sha256":     hexSum(payload),
+	})
+	requireStatus(t, w, http.StatusCreated)
+	sendChunks(t, r, session.UploadID, payload)
+
+	var row models.UploadSession
+	if err := db.First(&row, session.UploadID).Error; err != nil {
+		t.Fatal(err)
+	}
+	up, err := store.ResumeMultipart(t.Context(), storage.Originals, row.Sha256, row.BackendUploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := up.Complete(t.Context(), sessionParts(&row)); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Abort(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	w = performRequest(r, http.MethodPost, "/api/imports/uploads/"+itoa(session.UploadID)+"/complete", nil)
+	requireStatus(t, w, http.StatusAccepted)
+	if done := jsonResponse[uploadSessionResponse](t, w); done.AssetID == 0 {
+		t.Error("complete returned no asset")
+	}
+}
+
+type hookedStorage struct {
+	storage.Service
+	beforeComplete func()
+	afterComplete  func()
+}
+
+func (s *hookedStorage) ResumeMultipart(ctx context.Context, p storage.Prefix, key, id string) (storage.MultipartUpload, error) {
+	up, err := s.Service.ResumeMultipart(ctx, p, key, id)
+	if err != nil {
+		return nil, err
+	}
+	return hookedUpload{up, s}, nil
+}
+
+type hookedUpload struct {
+	storage.MultipartUpload
+	s *hookedStorage
+}
+
+func (u hookedUpload) Complete(ctx context.Context, parts []storage.Part) (string, error) {
+	if u.s.beforeComplete != nil {
+		u.s.beforeComplete()
+	}
+	key, err := u.MultipartUpload.Complete(ctx, parts)
+	if u.s.afterComplete != nil {
+		u.s.afterComplete()
+	}
+	return key, err
+}
+
+func readyToComplete(t *testing.T) (*gorm.DB, *hookedStorage, http.Handler, string) {
+	t.Helper()
+	h, db, store := newChunkedHandler(t)
+	hooked := &hookedStorage{Service: store}
+	h.storage = hooked
+	u := seedUser(t, db, "librarian@example.com")
+	_ = seedLibraryAndSwitch(t, h, u)
+	r := setupRouter(h, u)
+	payload := []byte("one pack, however many requests")
+	w, session := openSession(t, r, map[string]any{
+		"filename":   "Once.unitypackage",
+		"size_bytes": len(payload),
+		"sha256":     hexSum(payload),
+	})
+	requireStatus(t, w, http.StatusCreated)
+	sendChunks(t, r, session.UploadID, payload)
+	return db, hooked, r, "/api/imports/uploads/" + itoa(session.UploadID)
+}
+
+func requireOneAsset(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var assets, imports int64
+	if err := errors.Join(
+		db.Model(&models.Asset{}).Count(&assets).Error,
+		db.Model(&models.AssetImport{}).Count(&imports).Error,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if assets != 1 || imports != 1 {
+		t.Fatalf("got %d assets and %d imports, want one of each", assets, imports)
+	}
+}
+
+func TestChunkedUpload_CompleteResentWhileRunning(t *testing.T) {
+	db, store, r, path := readyToComplete(t)
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	store.beforeComplete = func() {
+		entered <- struct{}{}
+		<-release
+	}
+
+	replies := make(chan *httptest.ResponseRecorder, 2)
+	complete := func() { replies <- performRequest(r, http.MethodPost, path+"/complete", nil) }
+	go complete()
+	<-entered
+	go complete()
+	select {
+	case <-entered:
+		t.Error("a second complete started assembling the same upload")
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+
+	var ids []uint
+	for range 2 {
+		w := <-replies
+		requireStatus(t, w, http.StatusAccepted)
+		ids = append(ids, jsonResponse[uploadSessionResponse](t, w).AssetID)
+	}
+	if ids[0] == 0 || ids[0] != ids[1] {
+		t.Errorf("replies name assets %v, want the same one twice", ids)
+	}
+	requireOneAsset(t, db)
+}
+
+func TestChunkedUpload_CompleteOutlivesItsRequest(t *testing.T) {
+	db, store, r, path := readyToComplete(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	store.afterComplete = cancel
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, path+"/complete", nil))
+
+	w := performRequest(r, http.MethodGet, path, nil)
+	requireStatus(t, w, http.StatusOK)
+	if got := jsonResponse[uploadSessionResponse](t, w); got.Status != models.UploadCompleted || got.AssetID == 0 {
+		t.Errorf("session is %q with asset %d after its client left, want it completed", got.Status, got.AssetID)
+	}
+	requireStatus(t, performRequest(r, http.MethodPost, path+"/complete", nil), http.StatusAccepted)
+	requireOneAsset(t, db)
+}
+
+func TestChunkedUpload_CancelWaitsForARunningComplete(t *testing.T) {
+	db, store, r, path := readyToComplete(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	store.beforeComplete = func() {
+		close(entered)
+		<-release
+	}
+	completed, cancelled := make(chan int, 1), make(chan int, 1)
+	go func() { completed <- performRequest(r, http.MethodPost, path+"/complete", nil).Code }()
+	<-entered
+	go func() { cancelled <- performRequest(r, http.MethodDelete, path, nil).Code }()
+	select {
+	case <-cancelled:
+		t.Error("cancel took the parts from under a running complete")
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if code := <-completed; code != http.StatusAccepted {
+		t.Errorf("complete answered %d", code)
+	}
+	if len(cancelled) == 0 && !t.Failed() {
+		if code := <-cancelled; code != http.StatusNoContent {
+			t.Errorf("cancel answered %d", code)
+		}
+	}
+	requireOneAsset(t, db)
+}
+
+func TestChunkedUpload_ForgetsADeletedAsset(t *testing.T) {
+	db, _, r, path := readyToComplete(t)
+	w := performRequest(r, http.MethodPost, path+"/complete", nil)
+	requireStatus(t, w, http.StatusAccepted)
+	asset := jsonResponse[uploadSessionResponse](t, w).AssetID
+	if err := db.Delete(&models.Asset{}, asset).Error; err != nil {
+		t.Fatal(err)
+	}
+	w = performRequest(r, http.MethodGet, path, nil)
+	requireStatus(t, w, http.StatusOK)
+	if got := jsonResponse[uploadSessionResponse](t, w).AssetID; got != 0 {
+		t.Errorf("a completed session still names deleted asset %d", got)
+	}
 }
 
 // TestChunkedUpload_AbortReleasesTheSession pins that a cancelled upload stops

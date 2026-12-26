@@ -18,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/thomas-elliott/damson/internal/auth"
 	"github.com/thomas-elliott/damson/internal/ingest"
@@ -28,6 +29,7 @@ import (
 const (
 	uploadChunkBytes = 32 << 20
 	uploadSessionTTL = 24 * time.Hour
+	completeTimeout  = 30 * time.Minute
 )
 
 var errHashNotResumable = errors.New("sha256 digest cannot be marshalled")
@@ -191,12 +193,13 @@ func (h *Handler) postUploadSession(c *gin.Context) {
 // holds. No session row is created — there is nothing left to transfer.
 func (h *Handler) completeDedupedUpload(c *gin.Context, spec importSpec, objectKey string, size int64) {
 	ctx := c.Request.Context()
-	rows, err := h.createImportRows(ctx, spec)
+	db := h.db.WithContext(ctx)
+	rows, err := h.createImportRows(db, spec)
 	if err != nil {
 		respondGORM(c, err, "target asset not found")
 		return
 	}
-	if err := h.finishImport(ctx, spec, rows, objectKey, size); err != nil {
+	if err := h.finishImport(db, spec, rows, objectKey, size); err != nil {
 		h.abandonImport(context.WithoutCancel(ctx), spec, rows)
 		respond500(c, err)
 		return
@@ -225,7 +228,20 @@ func (h *Handler) getUploadSession(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, sessionResponse(session))
+	resp := sessionResponse(session)
+	if session.AssetID != nil {
+		var assets int64
+		if err := h.db.WithContext(c.Request.Context()).Model(&models.Asset{}).
+			Where("id = ? AND library_id = ?", *session.AssetID, session.LibraryID).
+			Count(&assets).Error; err != nil {
+			respond500(c, err)
+			return
+		}
+		if assets == 0 {
+			resp.AssetID = 0
+		}
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // putUploadChunk streams one chunk straight into the backing multipart upload
@@ -253,6 +269,10 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 		return
 	}
 	if index < session.NextChunk {
+		if _, err := io.Copy(io.Discard, http.MaxBytesReader(c.Writer, c.Request.Body, session.ChunkSize)); err != nil {
+			respondUploadError(c, err, "upload_id", session.ID, "library_id", session.LibraryID, "chunk", index)
+			return
+		}
 		c.JSON(http.StatusOK, sessionResponse(session))
 		return
 	}
@@ -399,63 +419,90 @@ func (h *Handler) postUploadComplete(c *gin.Context) {
 		return
 	}
 	got := hex.EncodeToString(running.Sum(nil))
-	up, err := h.storage.ResumeMultipart(ctx, storage.Prefix(session.ObjectPrefix), session.Sha256, session.BackendUploadID)
-	if err != nil {
-		respond500(c, fmt.Errorf("resume multipart (session %d): %w", session.ID, err))
-		return
-	}
 	if got != session.Sha256 {
 		slog.Warn("upload hash mismatch",
 			"upload_id", session.ID, "library_id", session.LibraryID,
 			"declared", session.Sha256, "received", got)
-		h.discardSession(context.WithoutCancel(ctx), session, up, models.UploadAborted)
+		up, err := h.storage.ResumeMultipart(ctx, storage.Prefix(session.ObjectPrefix), session.Sha256, session.BackendUploadID)
+		if err != nil {
+			respond500(c, fmt.Errorf("resume multipart (session %d): %w", session.ID, err))
+			return
+		}
+		h.discardSession(h.db.WithContext(context.WithoutCancel(ctx)), session, up, models.UploadAborted)
 		respond400(c, fmt.Errorf("uploaded content hashes to %s, not the declared %s", got, session.Sha256))
 		return
 	}
 
-	// Rows first, then the multipart: a conflict here must not leave a
-	// completed object that nothing references.
 	spec := h.specForSession(session)
-	rows, err := h.createImportRows(ctx, spec)
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
+	defer cancel()
+	err = h.db.WithContext(work).Transaction(func(tx *gorm.DB) error {
+		if err := lockUpload(tx.WithContext(ctx), session); err != nil {
+			return err
+		}
+		if session.Status == models.UploadCompleted {
+			return nil
+		}
+		if session.Status != models.UploadOpen {
+			return errConflictf("upload is %s", session.Status)
+		}
+		return h.importUpload(tx, session, spec)
+	})
 	if err != nil {
 		respondGORM(c, err, "target asset not found")
 		return
 	}
-
-	objectKey, err := up.Complete(ctx, sessionParts(session))
-	if err != nil {
-		h.abandonImport(context.WithoutCancel(ctx), spec, rows)
-		respond500(c, fmt.Errorf("complete multipart (session %d): %w", session.ID, err))
-		return
-	}
-	if err := h.finishImport(ctx, spec, rows, objectKey, session.SizeBytes); err != nil {
-		h.abandonImport(context.WithoutCancel(ctx), spec, rows)
-		respond500(c, err)
-		return
-	}
-
-	if err := h.db.WithContext(ctx).Model(&models.UploadSession{}).
-		Where("id = ?", session.ID).
-		Updates(map[string]any{
-			"status":     models.UploadCompleted,
-			"asset_id":   rows.assetID,
-			"import_id":  rows.importID,
-			"updated_at": time.Now().UTC(),
-		}).Error; err != nil {
-		slog.Error("upload session: could not mark completed",
-			"err", err, "upload_id", session.ID, "import_id", rows.importID)
-	}
 	slog.Info("upload session completed",
 		"upload_id", session.ID, "library_id", session.LibraryID,
-		"asset_id", rows.assetID, "import_id", rows.importID,
+		"asset_id", *session.AssetID, "import_id", *session.ImportID,
 		"size_bytes", session.SizeBytes, "chunks", session.NextChunk)
 
-	session.Status = models.UploadCompleted
 	resp := sessionResponse(session)
-	resp.AssetID = rows.assetID
-	resp.ImportID = rows.importID
-	resp.SuggestedMatch = h.suggestMatch(ctx, spec, rows.assetID)
+	resp.SuggestedMatch = h.suggestMatch(ctx, spec, resp.AssetID)
 	c.JSON(http.StatusAccepted, resp)
+}
+
+func lockUpload(tx *gorm.DB, s *models.UploadSession) error {
+	id := s.ID
+	*s = models.UploadSession{}
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(s, id).Error
+}
+
+func (h *Handler) importUpload(tx *gorm.DB, s *models.UploadSession, spec importSpec) error {
+	rows, err := h.createImportRows(tx, spec)
+	if err != nil {
+		return err
+	}
+	objectKey, err := h.publishUpload(tx.Statement.Context, s)
+	if err != nil {
+		return fmt.Errorf("complete multipart (session %d): %w", s.ID, err)
+	}
+	if err := h.finishImport(tx, spec, rows, objectKey, s.SizeBytes); err != nil {
+		return err
+	}
+	s.Status = models.UploadCompleted
+	s.AssetID = &rows.assetID
+	s.ImportID = &rows.importID
+	return tx.Model(s).Select("status", "asset_id", "import_id", "updated_at").Updates(s).Error
+}
+
+func (h *Handler) publishUpload(ctx context.Context, s *models.UploadSession) (string, error) {
+	prefix := storage.Prefix(s.ObjectPrefix)
+	up, err := h.storage.ResumeMultipart(ctx, prefix, s.Sha256, s.BackendUploadID)
+	if err == nil {
+		var key string
+		if key, err = up.Complete(ctx, sessionParts(s)); err == nil {
+			return key, nil
+		}
+	}
+	present, terr := h.storage.Touch(ctx, prefix, s.Sha256)
+	if terr != nil {
+		return "", errors.Join(err, terr)
+	}
+	if !present {
+		return "", err
+	}
+	return s.Sha256, nil
 }
 
 func (h *Handler) deleteUploadSession(c *gin.Context) {
@@ -467,31 +514,40 @@ func (h *Handler) deleteUploadSession(c *gin.Context) {
 		respond409(c, "cancel the pack upload instead")
 		return
 	}
-	if session.Status != models.UploadOpen {
-		c.Status(http.StatusNoContent)
+	ctx := c.Request.Context()
+	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockUpload(tx, session); err != nil {
+			return err
+		}
+		if session.Status != models.UploadOpen {
+			return nil
+		}
+		up, err := h.storage.ResumeMultipart(ctx, storage.Prefix(session.ObjectPrefix), session.Sha256, session.BackendUploadID)
+		if err != nil {
+			slog.Warn("upload session: could not reattach to abort",
+				"err", err, "upload_id", session.ID)
+			up = nil
+		}
+		h.discardSession(tx, session, up, models.UploadAborted)
+		return nil
+	})
+	if err != nil {
+		respondGORM(c, err, "upload session not found")
 		return
 	}
-	ctx := c.Request.Context()
-	up, err := h.storage.ResumeMultipart(ctx, storage.Prefix(session.ObjectPrefix), session.Sha256, session.BackendUploadID)
-	if err != nil {
-		slog.Warn("upload session: could not reattach to abort",
-			"err", err, "upload_id", session.ID)
-		up = nil
-	}
-	h.discardSession(ctx, session, up, models.UploadAborted)
 	c.Status(http.StatusNoContent)
 }
 
 // discardSession aborts the backing multipart and records the terminal
 // status. Both halves are best-effort.
-func (h *Handler) discardSession(ctx context.Context, s *models.UploadSession, up storage.MultipartUpload, status string) {
+func (h *Handler) discardSession(db *gorm.DB, s *models.UploadSession, up storage.MultipartUpload, status string) {
 	if up != nil {
-		if err := up.Abort(ctx); err != nil {
+		if err := up.Abort(db.Statement.Context); err != nil {
 			slog.Error("upload session: multipart left behind",
 				"err", err, "upload_id", s.ID, "backend_upload_id", s.BackendUploadID)
 		}
 	}
-	if err := h.db.WithContext(ctx).Model(&models.UploadSession{}).
+	if err := db.Model(&models.UploadSession{}).
 		Where("id = ?", s.ID).
 		Updates(map[string]any{"status": status, "updated_at": time.Now().UTC()}).Error; err != nil {
 		slog.Error("upload session: could not record terminal status",

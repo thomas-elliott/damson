@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -46,14 +47,16 @@ const (
 const storeLookupTimeout = 45 * time.Minute
 
 // DefaultJobTimeout is the per-job ceiling when a queue timeout is unset.
-// Generous because imports can be multi-GB.
 const DefaultJobTimeout = 30 * time.Minute
 
-// rescueMargin is how long past the longest job timeout River waits before
-// it treats a job still marked running as one whose process died, and
-// retries it. River cannot tell a dead job from a live one, so the margin
-// gives a job whose timeout has fired time to return. River's default of an
-// hour left a job stalled for 90 minutes after every crash.
+// DefaultImportTimeout is the ceiling on one import when Config leaves it
+// unset. Generous because imports can be multi-GB.
+const DefaultImportTimeout = 3 * time.Hour
+
+// rescueMargin is how long past a job's own timeout River waits before it
+// treats a job still marked running as one whose process died, and retries
+// it. River cannot tell a dead job from a live one, so the margin gives a job
+// whose timeout has fired time to return.
 const rescueMargin = 5 * time.Minute
 
 // defaultSoftStopTimeout is how long Stop lets running jobs finish before it
@@ -157,6 +160,11 @@ func (w *worker[A]) Work(ctx context.Context, job *river.Job[A]) error {
 		}
 		return river.JobCancel(errors.New(reason))
 	}
+	if w.kind.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, w.kind.timeout)
+		defer cancel()
+	}
 	err := w.kind.run(ctx, job.Args)
 	if err == nil {
 		return nil
@@ -183,7 +191,7 @@ func (w *worker[A]) Work(ctx context.Context, job *river.Job[A]) error {
 	return err
 }
 
-func (w *worker[A]) Timeout(*river.Job[A]) time.Duration { return w.kind.timeout }
+func (w *worker[A]) Timeout(*river.Job[A]) time.Duration { return w.kind.timeout + rescueMargin }
 
 // sweep is one kind's boot-time resume.
 type sweep struct {
@@ -320,7 +328,7 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 
 	importTimeout := cfg.ImportJobTimeout
 	if importTimeout <= 0 {
-		importTimeout = DefaultJobTimeout
+		importTimeout = DefaultImportTimeout
 	}
 	previewTimeout := cfg.PreviewJobTimeout
 	if previewTimeout <= 0 {
@@ -354,7 +362,7 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 	client, err := river.NewClient(driver, &river.Config{
 		Logger:               cfg.Logger,
 		JobTimeout:           DefaultJobTimeout,
-		RescueStuckJobsAfter: max(importTimeout, previewTimeout, storeLookupTimeout) + rescueMargin,
+		RescueStuckJobsAfter: rescueAfter(importTimeout, previewTimeout, storeLookupTimeout),
 		SoftStopTimeout:      softStop,
 		Schema:               cfg.Schema,
 		Queues:               queues,
@@ -380,6 +388,10 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 	q.inserter = inserter
 	q.client = client
 	return q, nil
+}
+
+func rescueAfter(timeouts ...time.Duration) time.Duration {
+	return slices.Min(timeouts) + rescueMargin
 }
 
 // migrateLocked runs River's up-migration while holding the same Postgres

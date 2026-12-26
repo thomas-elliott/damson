@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { UploadAbortedError, type UploadResponse } from "@/api";
+import { ApiError, AuthRedirectError, UploadAbortedError, type UploadResponse } from "@/api";
 import { TooltipProvider } from "@/design-system/primitives/Tooltip";
 import { Shell } from "@/components/Shell";
 
@@ -18,6 +18,14 @@ const api = vi.hoisted(() => ({
 vi.mock("@/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api")>()),
   ...api,
+}));
+const chunked = vi.hoisted(() => ({
+  uploadFileChunked: vi.fn(),
+  cancelChunkedUpload: vi.fn(),
+}));
+vi.mock("@/lib/chunkedUpload", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/chunkedUpload")>()),
+  ...chunked,
 }));
 vi.mock("@/hooks/useDataQueries", () => ({
   useMe: () => ({ data: { id: 1, email: "a@b.c", display_name: "Ada B" }, loading: false }),
@@ -35,6 +43,15 @@ function Page() {
         upload four
       </button>
       <button onClick={() => startUpload([file("solo.zip")])}>upload one</button>
+      <button
+        onClick={() => {
+          const huge = file("huge.zip");
+          Object.defineProperty(huge, "size", { value: 5 * 1024 ** 3 });
+          startUpload([huge]);
+        }}
+      >
+        upload huge
+      </button>
       <button
         onClick={() =>
           startPackUpload({
@@ -75,6 +92,8 @@ describe("uploads", () => {
     transfers = [];
     api.fetchJson.mockReset();
     api.uploadPackFile.mockReset();
+    chunked.uploadFileChunked.mockReset();
+    chunked.cancelChunkedUpload.mockReset();
     api.uploadFile.mockReset();
     api.uploadFile.mockImplementation(
       (_url: string, _file: File, _progress: unknown, signal: AbortSignal) =>
@@ -128,6 +147,57 @@ describe("uploads", () => {
     const open = within(await dialog());
     expect(open.getByText("storage unavailable")).toBeInTheDocument();
     expect(open.getByRole("status")).toHaveTextContent("1 of 1 failed.");
+  });
+
+  it("keeps a large upload that stopped, and finishes it on Retry", async () => {
+    chunked.uploadFileChunked
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValue({ asset_id: 7 });
+    mount();
+    await start("upload huge");
+
+    const open = within(await dialog());
+    expect(await open.findByRole("alert")).toHaveTextContent("connection lost");
+    await userEvent.click(open.getByRole("button", { name: "Retry" }));
+
+    expect(await open.findByRole("link", { name: "Open pack" })).toBeInTheDocument();
+    expect(open.queryByText("connection lost")).toBeNull();
+  });
+
+  it("releases a stopped large upload when it is cancelled", async () => {
+    chunked.uploadFileChunked.mockRejectedValue(new Error("connection lost"));
+    mount();
+    await start("upload huge");
+
+    const open = within(await dialog());
+    await open.findByRole("alert");
+    await userEvent.click(open.getByRole("button", { name: "Cancel huge.zip" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(chunked.cancelChunkedUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [false, /Sign in from another tab, then retry/],
+    [true, /Couldn't reach your sign-in provider/],
+  ])("says how to carry on when the sign-in is lost (transient: %s)", async (transient, text) => {
+    chunked.uploadFileChunked.mockRejectedValue(new AuthRedirectError(transient));
+    mount();
+    await start("upload huge");
+
+    const open = within(await dialog());
+    expect(await open.findByRole("alert")).toHaveTextContent(text);
+    expect(open.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("does not offer Retry for a large upload the server refused", async () => {
+    chunked.uploadFileChunked.mockRejectedValue(new ApiError(413, null, "too large"));
+    mount();
+    await start("upload huge");
+
+    const open = within(await dialog());
+    expect(await open.findByText("too large")).toBeInTheDocument();
+    expect(open.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("comes back when a pack stops in the background, and retries it", async () => {

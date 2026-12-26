@@ -23,13 +23,13 @@ func TestQueue_ImportKilledTwiceIsFailed(t *testing.T) {
 	enqueue(t, q.Imports().Enqueue(gdb, ingest.Job{ImportID: importID, LibraryID: libID}))
 
 	// The job's first attempt died and River rescued it. Its second attempt
-	// was running two hours ago, when the server died again.
-	first, err := json.Marshal(rivertype.AttemptError{At: time.Now().Add(-3 * time.Hour), Attempt: 1, Error: rescuedError})
+	// was running four hours ago, when the server died again.
+	first, err := json.Marshal(rivertype.AttemptError{At: time.Now().Add(-5 * time.Hour), Attempt: 1, Error: rescuedError})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := gdb.Exec(`UPDATE river_job
-		SET state = 'running', attempt = 2, attempted_at = now() - interval '2 hours',
+		SET state = 'running', attempt = 2, attempted_at = now() - interval '4 hours',
 		    errors = ARRAY[?::jsonb]
 		WHERE kind = 'import'`, string(first)).Error; err != nil {
 		t.Fatalf("arrange the stuck job: %v", err)

@@ -136,6 +136,7 @@ func run() error {
 	storeLookups := &enrich.Lookups{DB: gormDB, Storage: store, Metadata: metaRegistry}
 
 	imaging.SetMemoryBudget(int64(cfg.DecodeMemoryMiB) << 20)
+	maxUnpackedBytes := int64(cfg.MaxUnpackedGiB) << 30
 
 	// River-backed job queue. queue.New wires the import→preview handoff through
 	// River internally, so imports enqueue preview work on the preview queue.
@@ -149,7 +150,7 @@ func run() error {
 		// Half of Stop's time, so jobs cut short at shutdown have the rest
 		// to be snoozed rather than abandoned.
 		SoftStopTimeout: shutdownTimeout / 2,
-		ImportDeps:      ingest.Deps{DB: gormDB, Storage: store, Broadcaster: broadcaster, Metadata: metaRegistry},
+		ImportDeps:      ingest.Deps{DB: gormDB, Storage: store, Broadcaster: broadcaster, Metadata: metaRegistry, MaxUnpackedBytes: maxUnpackedBytes},
 		PreviewDeps:     preview.Deps{DB: gormDB, Storage: store, Broadcaster: previewBroadcaster},
 		StoreLookups:    storeLookups,
 		Logger:          slog.Default(),
@@ -191,9 +192,11 @@ func run() error {
 		Metadata:           metaRegistry,
 		StoreLookups:       jobQueue.StoreLookups(),
 		OrphanMinAge:       cfg.OrphanMinAge,
+		MaxUnpackedBytes:   maxUnpackedBytes,
 		// Echoed to the SPA on /api/auth/mode in OIDC mode (empty in local).
 		OIDCAuthority: cfg.OIDCIssuerURL,
 		OIDCClientID:  cfg.OIDCClientID,
+		OIDCScope:     cfg.OIDCScope,
 	})
 	api.AddRoutes(apiGroup, auth.Middleware(authenticator, auth.NewTokenAuthenticator(gormDB)), h)
 

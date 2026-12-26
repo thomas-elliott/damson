@@ -57,11 +57,15 @@ type UnityExtractor struct {
 	MaxEntries int
 }
 
+// DefaultMaxUnpackedBytes is the most an archive may unpack to when the
+// extractor's caps are unset.
+const DefaultMaxUnpackedBytes int64 = 10 << 30
+
 // Defaults tuned to cover large real-world packages without making zip-bomb
 // mitigation toothless. Callers can override per-extractor.
 const (
-	defaultMaxEntrySize  = 2 << 30 // 2 GiB per file
-	defaultMaxTotalBytes = 8 << 30 // 8 GiB per package
+	defaultMaxEntrySize  = DefaultMaxUnpackedBytes
+	defaultMaxTotalBytes = DefaultMaxUnpackedBytes
 	defaultMaxEntries    = 200_000
 	previewContentType   = "image/png"
 	// maxPreviewBuffer caps the total bytes of preview.png sidecars held in
@@ -73,6 +77,21 @@ const (
 // ErrStorage marks an extraction that failed reading from or writing to the
 // object store rather than on the archive itself, so the caller can retry it.
 var ErrStorage = errors.New("storage error")
+
+func entryTooLarge(name string, limit int64) error {
+	return fmt.Errorf("%q unpacks to more than the server's limit of %s", name, formatLimit(limit))
+}
+
+func archiveTooLarge(limit int64) error {
+	return fmt.Errorf("the archive unpacks to more than the server's limit of %s", formatLimit(limit))
+}
+
+func formatLimit(n int64) string {
+	if n >= 1<<30 {
+		return fmt.Sprintf("%.4g GiB", float64(n)/(1<<30))
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
 
 var guidPrefix = regexp.MustCompile(`^([0-9a-f]{32})(?:/|$)`)
 
@@ -194,18 +213,18 @@ func (e *UnityExtractor) Extract(ctx context.Context, r io.Reader) (*UnityResult
 		switch leaf {
 		case "asset":
 			if hdr.Size > maxEntry {
-				return nil, fmt.Errorf("extract: entry %q exceeds per-entry cap", hdr.Name)
+				return nil, entryTooLarge(hdr.Name, maxEntry)
 			}
 			totalBytes += hdr.Size
 			if totalBytes > maxTotal {
-				return nil, fmt.Errorf("extract: total size exceeds cap (>%d bytes)", maxTotal)
+				return nil, archiveTooLarge(maxTotal)
 			}
 			key, size, perr := e.Storage.Put(ctx, storage.Blobs, io.LimitReader(tr, maxEntry+1), e.EntryMeta)
 			if perr != nil {
 				return nil, fmt.Errorf("put blob %s: %w: %w", hdr.Name, ErrStorage, perr)
 			}
 			if size > maxEntry {
-				return nil, fmt.Errorf("extract: entry %q exceeds per-entry cap", hdr.Name)
+				return nil, entryTooLarge(hdr.Name, maxEntry)
 			}
 			b := get(guid)
 			b.objectKey = key

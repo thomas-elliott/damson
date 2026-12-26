@@ -41,6 +41,9 @@ type Deps struct {
 	DB          *gorm.DB
 	Storage     storage.Service
 	Broadcaster *Broadcaster
+	// MaxUnpackedBytes caps what an archive may unpack to, in total and for
+	// any one file in it. Zero means the extractors' default.
+	MaxUnpackedBytes int64
 	// Previews receives each version after its asset_files are committed, so
 	// preview generation runs on its own queue instead of blocking the import.
 	// Optional — a nil enqueuer simply skips the handoff.
