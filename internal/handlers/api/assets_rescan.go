@@ -135,17 +135,6 @@ func (h *Handler) rescanLicence(c *gin.Context, asset *models.Asset, files []mod
 	return true, l.DetectedType
 }
 
-// rescanThumbnail re-derives the asset's main thumbnail from the current
-// version's files, working from extracted files rather than the archive so it
-// holds up after the original package is purged. It first tries a fresh render
-// of a directly-renderable file (image/audio/font, honouring the library
-// toggles); failing that — the common Unity case, where the renderable textures
-// are types the thumbnail worker doesn't decode — it reuses a file's already
-// rendered preview derivative. Returns whether it set a thumbnail.
-//
-// A store image always wins. A store-sourced cover is left untouched, and an
-// asset matched to a listing but without its cover gets it here instead of a
-// render of its files.
 func (h *Handler) rescanThumbnail(c *gin.Context, libraryID uint, asset *models.Asset, files []models.AssetFile) bool {
 	cover, err := enrich.StoreCover(c.Request.Context(), h.enrichDeps(), asset)
 	if err != nil {
@@ -153,7 +142,7 @@ func (h *Handler) rescanThumbnail(c *gin.Context, libraryID uint, asset *models.
 		return false
 	}
 	if cover != nil {
-		return h.setThumbnail(c.Request.Context(), asset, cover.ObjectKey, cover.ContentType, true)
+		return h.setThumbnail(c.Request.Context(), asset, cover.ObjectKey, cover.ContentType, true, cover.StandIn)
 	}
 	if asset.ThumbnailFromStore {
 		return false
@@ -183,28 +172,26 @@ func (h *Handler) rescanThumbnail(c *gin.Context, libraryID uint, asset *models.
 			if gerr != nil {
 				slog.Warn("rescan: generate thumbnail", "err", gerr, "path", candidate.RelativePath)
 			} else if res.ObjectKey != "" {
-				return h.setThumbnail(c.Request.Context(), asset, res.ObjectKey, res.ContentType, false)
+				return h.setThumbnail(c.Request.Context(), asset, res.ObjectKey, res.ContentType, false, false)
 			}
 		}
 	}
 
 	// Fallback: reuse a rendered preview derivative as the card thumbnail.
 	if pv := pickPreviewDerivative(files); pv != nil {
-		return h.setThumbnail(c.Request.Context(), asset, pv.PreviewObjectKey, pv.PreviewContentType, false)
+		return h.setThumbnail(c.Request.Context(), asset, pv.PreviewObjectKey, pv.PreviewContentType, false, false)
 	}
 	return false
 }
 
-// setThumbnail persists the asset's thumbnail pointer (and whether it came from
-// a storefront cover) and mirrors it onto the in-memory asset so a follow-on
-// audit diff sees the new value.
-func (h *Handler) setThumbnail(ctx context.Context, asset *models.Asset, key, contentType string, fromStore bool) bool {
+func (h *Handler) setThumbnail(ctx context.Context, asset *models.Asset, key, contentType string, fromStore, standIn bool) bool {
 	if err := h.db.WithContext(ctx).Model(asset).
 		Where("id = ?", asset.ID).
 		Updates(map[string]any{
 			"thumbnail_object_key":   key,
 			"thumbnail_content_type": contentType,
 			"thumbnail_from_store":   fromStore,
+			"thumbnail_stand_in":     standIn,
 		}).Error; err != nil {
 		slog.Warn("rescan: persist thumbnail", "err", err, "asset_id", asset.ID)
 		return false
@@ -212,6 +199,7 @@ func (h *Handler) setThumbnail(ctx context.Context, asset *models.Asset, key, co
 	asset.ThumbnailObjectKey = key
 	asset.ThumbnailContentType = contentType
 	asset.ThumbnailFromStore = fromStore
+	asset.ThumbnailStandIn = standIn
 	return true
 }
 

@@ -23,7 +23,8 @@ func SourceRecordOf(asset *models.Asset) *metadata.SourceRecord {
 // SaveRecord stores the source record for the lookup this plan applied, from
 // the listing at link. The record must say what lookups put on the asset. A
 // generic answer only adds the blanks it filled to the record a store lookup
-// left, and each kept field goes on holding the last record's value.
+// left, and each kept field goes on holding the last record's value,
+// as does a cover that couldn't be downloaded, so the next refresh tries it again.
 func (p *Plan) SaveRecord(tx *gorm.DB, link string, applied, kept []string) error {
 	meta := p.meta
 	if meta.StoreLookupFailed && p.prev != nil {
@@ -33,6 +34,12 @@ func (p *Plan) SaveRecord(tx *gorm.DB, link string, applied, kept []string) erro
 	saved := *meta
 	if p.prev != nil {
 		copyRecordFields(&saved, p.prev.Metadata, kept)
+	}
+	if p.coverFailed {
+		saved.CoverURL = ""
+		if p.prev != nil {
+			saved.CoverURL = p.prev.Metadata.CoverURL
+		}
 	}
 	listing := meta.ListingURL
 	if listing == "" {

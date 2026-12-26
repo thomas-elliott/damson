@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 
 	"gorm.io/gorm"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/thomas-elliott/damson/internal/models"
 	"github.com/thomas-elliott/damson/internal/storage"
 	"github.com/thomas-elliott/damson/internal/tags"
-	"github.com/thomas-elliott/damson/internal/thumbnail"
 )
 
 // Conflict names a field whose fetched value differs from the asset's current
@@ -47,7 +47,8 @@ type Options struct {
 	Confirm map[string]bool
 	// Refresh confirms every field a person hasn't changed since the last
 	// lookup, in place of Confirm, and marks the asset Needs review when it
-	// changes one.
+	// changes one. Replacing a generated or stand-in thumbnail with a store
+	// image doesn't count.
 	Refresh bool
 	// SourceURL, when set, becomes the asset's store link.
 	SourceURL string
@@ -79,9 +80,12 @@ type Plan struct {
 	conflicts       []Conflict
 
 	licence *models.Licence
-	cover   *thumbnail.Result
+	cover   *Cover
 	gallery []models.AssetImage
 	tags    []string
+
+	coverFailed   bool
+	coverUpgraded bool
 }
 
 // Prepare works out what meta changes on the asset, and downloads the cover
@@ -96,10 +100,8 @@ func Prepare(ctx context.Context, deps Deps, asset *models.Asset, meta *metadata
 		applied: []string{}, conflicts: []Conflict{},
 	}
 	apply := meta
-	hasCover, err := hasStoreCover(ctx, deps.DB, asset)
-	if err != nil {
-		return nil, err
-	}
+	hasCover := hasStoreCover(asset)
+	var err error
 	if opts.Refresh {
 		if p.confirm, err = refreshConfirm(ctx, deps.DB, asset); err != nil {
 			return nil, err
@@ -150,16 +152,15 @@ func Prepare(ctx context.Context, deps Deps, asset *models.Asset, meta *metadata
 			p.conflicts = append(p.conflicts, Conflict{Field: "thumbnail", Current: "existing thumbnail", Proposed: apply.CoverURL})
 		} else {
 			p.cover = fetchCover(ctx, deps, apply.CoverURL)
+			p.coverFailed = hasCover && p.cover == nil
 		}
 	}
-	if p.cover == nil && !asset.ThumbnailFromStore {
-		if p.cover, err = galleryCover(ctx, deps.DB, asset.ID, p.gallery); err != nil {
+	if p.cover == nil && !hasCover && !meta.StoreLookupFailed {
+		if p.cover, err = galleryCover(ctx, deps.DB, asset.ID, apply.ImageURLs, p.gallery); err != nil {
 			return nil, err
 		}
 	}
-	if p.cover != nil && asset.ThumbnailFromStore && p.cover.ObjectKey == asset.ThumbnailObjectKey {
-		p.cover = nil
-	}
+	p.coverUpgraded = p.cover != nil && !hasCover && asset.ThumbnailObjectKey != ""
 	p.tags = tagList(apply)
 	return p, nil
 }
@@ -198,17 +199,21 @@ func (p *Plan) Write(tx *gorm.DB) (Result, error) {
 	}
 
 	if p.cover != nil {
-		auditBefore["thumbnail_object_key"] = asset.ThumbnailObjectKey
+		if !showsStoreImage(asset, p.cover) {
+			p.applied = append(p.applied, "thumbnail")
+			auditBefore["thumbnail_object_key"] = asset.ThumbnailObjectKey
+			auditAfter["thumbnail_object_key"] = p.cover.ObjectKey
+		}
 		if err := tx.Model(&models.Asset{}).Where("id = ?", asset.ID).Updates(map[string]any{
 			"thumbnail_object_key":   p.cover.ObjectKey,
 			"thumbnail_content_type": p.cover.ContentType,
 			"thumbnail_from_store":   true,
+			"thumbnail_stand_in":     p.cover.StandIn,
 		}).Error; err != nil {
 			return Result{}, err
 		}
-		asset.ThumbnailObjectKey, asset.ThumbnailContentType, asset.ThumbnailFromStore = p.cover.ObjectKey, p.cover.ContentType, true
-		p.applied = append(p.applied, "thumbnail")
-		auditAfter["thumbnail_object_key"] = asset.ThumbnailObjectKey
+		asset.ThumbnailObjectKey, asset.ThumbnailContentType = p.cover.ObjectKey, p.cover.ContentType
+		asset.ThumbnailFromStore, asset.ThumbnailStandIn = true, p.cover.StandIn
 	}
 
 	if len(p.gallery) > 0 {
@@ -229,7 +234,7 @@ func (p *Plan) Write(tx *gorm.DB) (Result, error) {
 		p.applied = append(p.applied, "tags")
 	}
 
-	if p.opts.Refresh && len(p.applied) > 0 && !asset.NeedsReview {
+	if p.opts.Refresh && p.needsReview() && !asset.NeedsReview {
 		if err := tx.Model(&models.Asset{}).Where("id = ?", asset.ID).Update("needs_review", true).Error; err != nil {
 			return Result{}, err
 		}
@@ -249,6 +254,12 @@ func (p *Plan) Write(tx *gorm.DB) (Result, error) {
 		}
 	}
 	return Result{Applied: p.applied, Conflicts: p.conflicts}, nil
+}
+
+func (p *Plan) needsReview() bool {
+	return slices.ContainsFunc(p.applied, func(field string) bool {
+		return field != "thumbnail" || !p.coverUpgraded
+	})
 }
 
 // writeLicence gives the asset the listing's licence when it has none, or

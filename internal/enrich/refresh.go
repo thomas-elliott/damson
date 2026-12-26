@@ -40,10 +40,6 @@ func refreshConfirm(ctx context.Context, db *gorm.DB, asset *models.Asset) (map[
 	return confirm, nil
 }
 
-// changedByPerson reports which fields a person has changed. With a stored
-// source record that is any field no longer holding what the last lookup gave
-// it; with none, any field the audit log shows a person editing. A thumbnail
-// is never a person's: it is generated from the files or comes from the store.
 func changedByPerson(ctx context.Context, db *gorm.DB, asset *models.Asset) (map[string]bool, error) {
 	var (
 		changed map[string]bool
@@ -115,10 +111,6 @@ func editedInAudit(ctx context.Context, db *gorm.DB, assetID uint) (map[string]b
 	return edited, nil
 }
 
-// withoutUnchangedCover leaves the cover out of a refresh when the asset
-// already has a store cover and the listing's cover is the one the last lookup
-// gave. Fetching it again would replace the thumbnail with itself and count as
-// a change, marking every refreshed asset Needs review.
 func withoutUnchangedCover(asset *models.Asset, meta *metadata.Metadata) *metadata.Metadata {
 	if meta.CoverURL == "" {
 		return meta

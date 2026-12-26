@@ -11,42 +11,51 @@ import (
 	"github.com/thomas-elliott/damson/internal/thumbnail"
 )
 
+// Cover is a store image to use as an asset's thumbnail.
+type Cover struct {
+	thumbnail.Result
+	// StandIn marks a gallery image used until the listing's cover can be
+	// fetched. A later lookup may replace it without asking.
+	StandIn bool
+}
+
 // StoreCover returns the store image an asset should use as its thumbnail in
 // place of the one it has: the cover of the listing it was last matched to,
-// else its first gallery image. It returns nil when the asset already has the
-// store's cover, or there is no store image to use.
-func StoreCover(ctx context.Context, deps Deps, asset *models.Asset) (*thumbnail.Result, error) {
-	hasCover, err := hasStoreCover(ctx, deps.DB, asset)
-	if err != nil || hasCover {
-		return nil, err
-	}
-	if rec := SourceRecordOf(asset); rec != nil && rec.Metadata.CoverURL != "" && !rec.Metadata.StoreLookupFailed {
-		if cover := fetchCover(ctx, deps, rec.Metadata.CoverURL); cover != nil {
-			if asset.ThumbnailFromStore && cover.ObjectKey == asset.ThumbnailObjectKey {
-				return nil, nil
-			}
-			return cover, nil
-		}
-	}
-	if asset.ThumbnailFromStore {
+// else that listing's first stored gallery image. It returns nil when the
+// asset already has the best one, when there is none, or when the asset's
+// store link now names a different listing.
+func StoreCover(ctx context.Context, deps Deps, asset *models.Asset) (*Cover, error) {
+	rec := SourceRecordOf(asset)
+	if hasStoreCover(asset) || rec == nil || rec.Metadata.StoreLookupFailed || !rec.DescribesLink(asset.SourceURL) {
 		return nil, nil
 	}
-	return galleryCover(ctx, deps.DB, asset.ID, nil)
-}
-
-func hasStoreCover(ctx context.Context, db *gorm.DB, asset *models.Asset) (bool, error) {
-	if asset.ThumbnailObjectKey == "" || !asset.ThumbnailFromStore {
-		return false, nil
+	cover := fetchCover(ctx, deps, rec.Metadata.CoverURL)
+	if cover == nil {
+		var err error
+		if cover, err = galleryCover(ctx, deps.DB, asset.ID, rec.Metadata.ImageURLs, nil); err != nil {
+			return nil, err
+		}
 	}
-	var standIns int64
-	err := db.WithContext(ctx).Model(&models.AssetImage{}).
-		Where("asset_id = ? AND object_key = ?", asset.ID, asset.ThumbnailObjectKey).Count(&standIns).Error
-	return standIns == 0, err
+	if cover == nil || (cover.StandIn && showsStoreImage(asset, cover)) {
+		return nil, nil
+	}
+	return cover, nil
 }
 
-func galleryCover(ctx context.Context, db *gorm.DB, assetID uint, added []models.AssetImage) (*thumbnail.Result, error) {
+func hasStoreCover(asset *models.Asset) bool {
+	return asset.ThumbnailObjectKey != "" && asset.ThumbnailFromStore && !asset.ThumbnailStandIn
+}
+
+func showsStoreImage(asset *models.Asset, cover *Cover) bool {
+	return asset.ThumbnailFromStore && asset.ThumbnailObjectKey == cover.ObjectKey
+}
+
+func galleryCover(ctx context.Context, db *gorm.DB, assetID uint, listed []string, added []models.AssetImage) (*Cover, error) {
+	if len(listed) == 0 {
+		return nil, nil
+	}
 	var images []models.AssetImage
-	if err := db.WithContext(ctx).Where("asset_id = ?", assetID).
+	if err := db.WithContext(ctx).Where("asset_id = ? AND source_url IN ?", assetID, listed).
 		Order("sort_order, id").Limit(1).Find(&images).Error; err != nil {
 		return nil, err
 	}
@@ -54,14 +63,14 @@ func galleryCover(ctx context.Context, db *gorm.DB, assetID uint, added []models
 	if len(images) == 0 {
 		return nil, nil
 	}
-	return &thumbnail.Result{ObjectKey: images[0].ObjectKey, ContentType: images[0].ContentType}, nil
+	return &Cover{
+		Result:  thumbnail.Result{ObjectKey: images[0].ObjectKey, ContentType: images[0].ContentType},
+		StandIn: true,
+	}, nil
 }
 
-// fetchCover downloads a listing's cover and stores it as a thumbnail through
-// the raster pipeline, whose decode and re-encode refuse a body that is not an
-// image. It returns nil when there is no usable cover.
-func fetchCover(ctx context.Context, deps Deps, coverURL string) *thumbnail.Result {
-	if deps.Storage == nil || deps.Images == nil {
+func fetchCover(ctx context.Context, deps Deps, coverURL string) *Cover {
+	if coverURL == "" || deps.Storage == nil || deps.Images == nil {
 		return nil
 	}
 	imgBytes, contentType, err := deps.Images.FetchImage(ctx, coverURL)
@@ -83,5 +92,5 @@ func fetchCover(ctx context.Context, deps Deps, coverURL string) *thumbnail.Resu
 	if res.ObjectKey == "" {
 		return nil
 	}
-	return &res
+	return &Cover{Result: res}
 }
