@@ -39,8 +39,8 @@ export function VersionRow({ assetId, version }: { assetId: number; version: Ass
     if (ok) del.mutate({ assetId, versionId: version.id });
   };
 
-  const editAction = editing ? (
-    <span className="flex items-center gap-1">
+  const editForm = (
+    <div className="flex w-full items-center gap-1">
       <Input
         value={store}
         onChange={(e) => setStore(e.currentTarget.value)}
@@ -51,7 +51,7 @@ export function VersionRow({ assetId, version }: { assetId: number; version: Ass
         placeholder="1.1"
         aria-label="Store version"
         autoFocus
-        className="h-7 w-16 text-label"
+        className="h-7 min-w-0 flex-1 text-label"
       />
       <Input
         value={label}
@@ -62,7 +62,7 @@ export function VersionRow({ assetId, version }: { assetId: number; version: Ass
         }}
         placeholder="label"
         aria-label="Version label"
-        className="h-7 w-20 text-label"
+        className="h-7 min-w-0 flex-1 text-label"
       />
       <IconButton aria-label="Save version" size="sm" onClick={onSave} disabled={patch.isPending}>
         <Check />
@@ -70,8 +70,10 @@ export function VersionRow({ assetId, version }: { assetId: number; version: Ass
       <IconButton aria-label="Cancel edit" size="sm" onClick={() => setEditing(false)}>
         <X />
       </IconButton>
-    </span>
-  ) : (
+    </div>
+  );
+
+  const actions = (
     <span className="flex items-center gap-1">
       <IconButton
         aria-label="Edit version"
@@ -106,8 +108,10 @@ export function VersionRow({ assetId, version }: { assetId: number; version: Ass
         meta={`${version.file_count} files · ${formatBytes(version.size_bytes)}`}
         current={version.is_current}
         notes={version.notes || undefined}
-        action={editAction}
-      />
+        action={editing ? undefined : actions}
+      >
+        {editing && editForm}
+      </VersionItem>
       {dialog}
     </>
   );
