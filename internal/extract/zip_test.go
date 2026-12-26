@@ -160,7 +160,7 @@ func TestZipExtractor_PerEntrySizeCap(t *testing.T) {
 	})
 	_, err := (&ZipExtractor{Storage: newFakeStorage(), MaxEntrySize: 128}).
 		Extract(context.Background(), bytes.NewReader(arc))
-	if err == nil || !strings.Contains(err.Error(), "per-entry cap") {
+	if err == nil || !strings.Contains(err.Error(), `"big.bin" unpacks to more`) {
 		t.Fatalf("expected per-entry cap error, got %v", err)
 	}
 }

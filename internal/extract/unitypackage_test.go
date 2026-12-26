@@ -368,7 +368,7 @@ func TestUnityExtractor_TotalBytesCap(t *testing.T) {
 	})
 	ex := &UnityExtractor{Storage: newFakeStorage(), MaxTotalBytes: 128}
 	_, err := ex.Extract(context.Background(), bytes.NewReader(pkg))
-	if err == nil || !strings.Contains(err.Error(), "total size") {
+	if err == nil || !strings.Contains(err.Error(), "archive unpacks to more") {
 		t.Fatalf("expected total-size cap error, got %v", err)
 	}
 }

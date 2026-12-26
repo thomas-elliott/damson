@@ -220,10 +220,16 @@ func extractFiles(ctx context.Context, deps Deps, jc *jobContext) error {
 	switch jc.version.PackageKind {
 	case models.PackageKindZip:
 		meta.Kind = "zip-asset"
-		res, err = (&extract.ZipExtractor{Storage: deps.Storage, EntryMeta: meta}).Extract(ctx, storageReader{blob})
+		res, err = (&extract.ZipExtractor{
+			Storage: deps.Storage, EntryMeta: meta,
+			MaxEntrySize: deps.MaxUnpackedBytes, MaxTotalBytes: deps.MaxUnpackedBytes,
+		}).Extract(ctx, storageReader{blob})
 	default:
 		meta.Kind = "unitypackage-asset"
-		res, err = (&extract.UnityExtractor{Storage: deps.Storage, EntryMeta: meta}).Extract(ctx, storageReader{blob})
+		res, err = (&extract.UnityExtractor{
+			Storage: deps.Storage, EntryMeta: meta,
+			MaxEntrySize: deps.MaxUnpackedBytes, MaxTotalBytes: deps.MaxUnpackedBytes,
+		}).Extract(ctx, storageReader{blob})
 	}
 	if errors.Is(err, extract.ErrStorage) {
 		return &retryError{op: "extract", err: err}

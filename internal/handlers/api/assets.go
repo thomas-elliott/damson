@@ -647,7 +647,7 @@ func (h *Handler) postReExtract(c *gin.Context) {
 		respond500(c, err)
 		return
 	}
-	out, err := ingest.Reextract(c.Request.Context(), ingest.Deps{DB: h.db, Storage: h.storage, Previews: h.previewPool}, asset, source, u.ID)
+	out, err := ingest.Reextract(c.Request.Context(), ingest.Deps{DB: h.db, Storage: h.storage, Previews: h.previewPool, MaxUnpackedBytes: h.maxUnpackedBytes}, asset, source, u.ID)
 	switch {
 	case errors.Is(err, ingest.ErrNoRetainedPackage):
 		respond409(c, err.Error())

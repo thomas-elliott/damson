@@ -34,6 +34,7 @@ type Handler struct {
 	storeLookups       enrich.LookupEnqueuer
 	orphanMinAge       time.Duration
 	chunkSize          int64
+	maxUnpackedBytes   int64
 	// oidcAuthority / oidcClientID are the non-secret OIDC client config
 	// echoed to the SPA via /api/auth/mode in OIDC mode, so the browser
 	// configures oidc-client-ts at runtime instead of baking VITE_OIDC_* at
@@ -75,6 +76,9 @@ type Deps struct {
 	// UploadChunkBytes is the chunk size advertised to clients opening a
 	// resumable upload. Zero means the built-in default.
 	UploadChunkBytes int64
+	// MaxUnpackedBytes caps what a re-extracted package may unpack to. Zero
+	// means the extractors' default.
+	MaxUnpackedBytes int64
 	// OIDCAuthority / OIDCClientID are the issuer URL + client_id echoed to
 	// the SPA on /api/auth/mode in OIDC mode (the values the browser needs to
 	// start the auth-code+PKCE flow). Ignored in local mode.
@@ -114,6 +118,7 @@ func New(d Deps) *Handler {
 		storeLookups:       d.StoreLookups,
 		orphanMinAge:       minAge,
 		chunkSize:          chunk,
+		maxUnpackedBytes:   d.MaxUnpackedBytes,
 
 		oidcAuthority: d.OIDCAuthority,
 		oidcClientID:  d.OIDCClientID,

@@ -73,7 +73,7 @@ What covers it instead:
 
 - `web/src/lib/chunkedUpload.test.ts` — the browser half against a recorded fetch: chunk boundaries
   and ordering, the dedupe short-circuit, resume from stored state, retry on a transient failure,
-  no retry on a rejected chunk, abort.
+  no retry on a rejected chunk, sign-in renewal, a lost reply, abort.
 - `internal/handlers/api/uploads_test.go` — the server half against real Postgres and storage, with
   the chunk size injected small so a few bytes exercise the multi-chunk path.
 - `internal/handlers/api/packs_test.go` — verified pack files stay staged until finalisation, retries

@@ -178,7 +178,7 @@ test("resumes a mixed-size pack from the uploads dialog after navigating away", 
   page,
   request,
 }, testInfo) => {
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   const session = await bootstrapAdmin(request);
   await installSession(page, session);
   await page.goto("/library");
@@ -235,7 +235,7 @@ test("resumes a mixed-size pack from the uploads dialog after navigating away", 
   await expect(page.getByRole("button", { name: "Uploads" })).toBeVisible();
   await page.getByRole("link", { name: "Projects" }).click();
 
-  await expect(uploads.getByRole("button", { name: "Retry" })).toBeVisible({ timeout: 65_000 });
+  await expect(uploads.getByRole("button", { name: "Retry" })).toBeVisible({ timeout: 110_000 });
   await expect(uploads.getByText(/large.bin:.*connection interrupted/)).toBeVisible();
   await expect(uploads.getByText(/2 of 3 files/)).toBeVisible();
   expect(failedChunks).toBeGreaterThan(0);

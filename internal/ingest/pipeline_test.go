@@ -1,11 +1,13 @@
 package ingest
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -66,6 +68,65 @@ func TestRun_OlderVersionImportDoesNotRollBackCurrentVersion(t *testing.T) {
 	}
 	if a.ThumbnailObjectKey != "newer-cover" {
 		t.Errorf("cover = %q, want the newer version's", a.ThumbnailObjectKey)
+	}
+}
+
+// The server's unpacked-size limit reaches both extractors, and an archive over
+// it fails with the limit in the reason.
+func TestRun_ArchiveOverTheUnpackedLimitFails(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), 4096)
+	var zipped, tarred bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	w, err := zw.Create("big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(&tarred)
+	if err := tw.WriteHeader(&tar.Header{Name: strings.Repeat("a", 32) + "/asset", Mode: 0o600, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for kind, archive := range map[string][]byte{
+		models.PackageKindZip:          zipped.Bytes(),
+		models.PackageKindUnityPackage: tarred.Bytes(),
+	} {
+		t.Run(kind, func(t *testing.T) {
+			db := enrichTestDB(t)
+			store, err := storage.NewLocalFS(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, _, err := store.Put(t.Context(), storage.Originals, bytes.NewReader(archive), storage.ObjectMeta{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			asset := seedEnrichAsset(t, db, "Big", false)
+			version := models.AssetVersion{AssetID: asset.ID, ImportDate: time.Now(), PackageKind: kind, OriginalPackageObjectKey: key}
+			if err := db.Create(&version).Error; err != nil {
+				t.Fatal(err)
+			}
+			imp := models.AssetImport{AssetID: asset.ID, AssetVersionID: &version.ID, Stage: StageUploaded}
+			if err := db.Create(&imp).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			err = Run(t.Context(), Deps{DB: db, Storage: store, MaxUnpackedBytes: 1024}, Job{ImportID: imp.ID, LibraryID: asset.LibraryID})
+			if err == nil || !strings.Contains(err.Error(), "limit of 1024 bytes") {
+				t.Fatalf("err = %v, want the unpacked limit named", err)
+			}
+		})
 	}
 }
 

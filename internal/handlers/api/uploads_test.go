@@ -293,6 +293,17 @@ func TestChunkedUpload_ChunkOrdering(t *testing.T) {
 		}
 	})
 
+	t.Run("a replayed chunk is read to the end before it is answered", func(t *testing.T) {
+		body := bytes.NewReader(payload[0:8])
+		req := httptest.NewRequest(http.MethodPut, chunkPath(session.UploadID, 0), body)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		requireStatus(t, w, http.StatusOK)
+		if body.Len() != 0 {
+			t.Errorf("%d bytes left unread; closing on a client still sending can lose the reply", body.Len())
+		}
+	})
+
 	t.Run("a chunk of the wrong size is refused", func(t *testing.T) {
 		w := putChunk(r, chunkPath(session.UploadID, 1), payload[8:12])
 		requireStatus(t, w, http.StatusBadRequest)
@@ -311,6 +322,46 @@ func TestChunkedUpload_ChunkOrdering(t *testing.T) {
 		w := performRequest(r, http.MethodPost, "/api/imports/uploads/"+itoa(session.UploadID)+"/complete", nil)
 		requireStatus(t, w, http.StatusConflict)
 	})
+}
+
+// TestChunkedUpload_CompletesAfterAnInterruptedComplete covers a complete that
+// published the object and then died: the retry must import it, not fail on a
+// multipart upload that no longer exists.
+func TestChunkedUpload_CompletesAfterAnInterruptedComplete(t *testing.T) {
+	h, db, store := newChunkedHandler(t)
+	u := seedUser(t, db, "librarian@example.com")
+	_ = seedLibraryAndSwitch(t, h, u)
+	r := setupRouter(h, u)
+
+	payload := []byte("published, then interrupted")
+	w, session := openSession(t, r, map[string]any{
+		"filename":   "Interrupted.unitypackage",
+		"size_bytes": len(payload),
+		"sha256":     hexSum(payload),
+	})
+	requireStatus(t, w, http.StatusCreated)
+	sendChunks(t, r, session.UploadID, payload)
+
+	var row models.UploadSession
+	if err := db.First(&row, session.UploadID).Error; err != nil {
+		t.Fatal(err)
+	}
+	up, err := store.ResumeMultipart(t.Context(), storage.Originals, row.Sha256, row.BackendUploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := up.Complete(t.Context(), sessionParts(&row)); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Abort(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	w = performRequest(r, http.MethodPost, "/api/imports/uploads/"+itoa(session.UploadID)+"/complete", nil)
+	requireStatus(t, w, http.StatusAccepted)
+	if done := jsonResponse[uploadSessionResponse](t, w); done.AssetID == 0 {
+		t.Error("complete returned no asset")
+	}
 }
 
 // TestChunkedUpload_AbortReleasesTheSession pins that a cancelled upload stops

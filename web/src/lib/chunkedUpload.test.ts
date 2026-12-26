@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "@/api";
+import { ApiError, AuthRedirectError } from "@/api";
 
 import { CHUNKED_UPLOAD_THRESHOLD, cancelChunkedUpload, uploadFileChunked } from "./chunkedUpload";
 
-vi.mock("@/lib/token", () => ({ getAccessToken: () => Promise.resolve("test-token") }));
+const auth = vi.hoisted(() => ({
+  token: "test-token",
+  signinSilent: vi.fn<() => Promise<void>>(),
+}));
+
+vi.mock("@/lib/token", () => ({ getAccessToken: () => Promise.resolve(auth.token) }));
+vi.mock("@/lib/authMode", () => ({ getCachedAuthMode: () => "oidc" }));
+vi.mock("@/lib/oidc", () => ({ getUserManager: () => ({ signinSilent: auth.signinSilent }) }));
 
 const DIGEST = "a".repeat(64);
 
@@ -27,6 +34,7 @@ interface Call {
   url: string;
   method: string;
   bodySize: number;
+  authorization?: string;
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -46,6 +54,7 @@ function sessionBody(over: Record<string, unknown> = {}) {
     next_chunk: 0,
     total_chunks: 3,
     deduped: false,
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
     ...over,
   };
 }
@@ -54,6 +63,11 @@ let calls: Call[];
 
 beforeEach(() => {
   calls = [];
+  auth.token = "test-token";
+  auth.signinSilent.mockReset();
+  auth.signinSilent.mockImplementation(async () => {
+    auth.token = "renewed-token";
+  });
   vi.stubGlobal("Worker", FakeWorker);
   window.localStorage.clear();
 });
@@ -74,7 +88,8 @@ function installFetch(handler?: (call: Call, attempt: number) => Response | unde
       const method = init?.method ?? "GET";
       const body = init?.body;
       const bodySize = body instanceof Blob ? body.size : 0;
-      const call = { url, method, bodySize };
+      const headers = init?.headers as Record<string, string> | undefined;
+      const call = { url, method, bodySize, authorization: headers?.Authorization };
       calls.push(call);
 
       const n = (attempts.get(url + method) ?? 0) + 1;
@@ -210,6 +225,108 @@ describe("chunked upload", () => {
     const ones = chunkCalls().filter((c) => c.url.endsWith("/chunks/1"));
     expect(ones).toHaveLength(2);
     expect(calls.at(-1)?.url).toContain("/complete");
+  });
+
+  it("renews an expired sign-in and carries on from the same chunk", async () => {
+    installFetch((call) =>
+      call.url.endsWith("/chunks/1") && call.authorization !== "Bearer renewed-token"
+        ? jsonResponse(401, { error: "unauthenticated" })
+        : undefined,
+    );
+
+    const resp = await uploadFileChunked({ file: bigFile() });
+
+    expect(resp.asset_id).toBe(3);
+    expect(auth.signinSilent).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a lost sign-in when it cannot be renewed, and keeps the session", async () => {
+    auth.signinSilent.mockRejectedValue(new Error("login_required"));
+    installFetch((call) =>
+      call.url.includes("/chunks/") ? jsonResponse(401, { error: "unauthenticated" }) : undefined,
+    );
+
+    await expect(uploadFileChunked({ file: bigFile() })).rejects.toBeInstanceOf(AuthRedirectError);
+    expect(window.localStorage.getItem("damson.uploads.resumable")).toContain("7");
+  });
+
+  it("reports a lost sign-in when the rejected chunk looks like a dropped connection", async () => {
+    auth.signinSilent.mockRejectedValue(new Error("login_required"));
+    installFetch((call) => {
+      if (call.url.includes("/chunks/")) throw new TypeError("Failed to fetch");
+      if (call.url.endsWith("/api/imports/uploads/7")) {
+        return jsonResponse(401, { error: "unauthenticated" });
+      }
+      return undefined;
+    });
+
+    await expect(uploadFileChunked({ file: bigFile() })).rejects.toBeInstanceOf(AuthRedirectError);
+    expect(chunkCalls()).toHaveLength(1);
+  });
+
+  it("moves on when the server stored a chunk but its reply was lost", async () => {
+    installFetch((call) => {
+      if (call.url.endsWith("/chunks/0")) throw new TypeError("Failed to fetch");
+      if (call.url.endsWith("/api/imports/uploads/7")) {
+        return jsonResponse(200, sessionBody({ received_bytes: 8, next_chunk: 1 }));
+      }
+      return undefined;
+    });
+
+    const resp = await uploadFileChunked({ file: bigFile() });
+
+    expect(resp.asset_id).toBe(3);
+    expect(chunkCalls().filter((c) => c.url.endsWith("/chunks/0"))).toHaveLength(1);
+  });
+
+  it("finishes when the reply to the completing request was lost", async () => {
+    installFetch((call) => {
+      if (call.url.endsWith("/complete")) throw new TypeError("Failed to fetch");
+      if (call.url.endsWith("/api/imports/uploads/7")) {
+        return jsonResponse(200, sessionBody({ status: "completed", asset_id: 3, import_id: 4 }));
+      }
+      return undefined;
+    });
+
+    const resp = await uploadFileChunked({ file: bigFile() });
+
+    expect(resp).toMatchObject({ asset_id: 3, import_id: 4 });
+  });
+
+  it("starts fresh when the stored session has expired but was not swept yet", async () => {
+    installFetch((call) =>
+      call.url.endsWith("/api/imports/uploads/7") && call.method === "GET"
+        ? jsonResponse(
+            200,
+            sessionBody({ next_chunk: 2, expires_at: new Date(Date.now() - 1000).toISOString() }),
+          )
+        : undefined,
+    );
+    window.localStorage.setItem(
+      "damson.uploads.resumable",
+      JSON.stringify({ "Big Pack.unitypackage:20:0": 7 }),
+    );
+    const file = bigFile();
+    Object.defineProperty(file, "lastModified", { value: 0 });
+
+    await uploadFileChunked({ file });
+
+    expect(chunkCalls()).toHaveLength(3);
+  });
+
+  it("keeps the stored session when the server cannot be reached to resume it", async () => {
+    installFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    window.localStorage.setItem(
+      "damson.uploads.resumable",
+      JSON.stringify({ "Big Pack.unitypackage:20:0": 7 }),
+    );
+    const file = bigFile();
+    Object.defineProperty(file, "lastModified", { value: 0 });
+
+    await expect(uploadFileChunked({ file })).rejects.toThrow("Failed to fetch");
+    expect(window.localStorage.getItem("damson.uploads.resumable")).toContain("7");
   });
 
   it("gives up immediately on a chunk the server rejects outright", async () => {

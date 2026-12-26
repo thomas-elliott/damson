@@ -349,13 +349,14 @@ the next boot. Most deployments never change these defaults.
 | `DAMSON_IMPORT_QUEUE_WORKERS` | number of CPUs | No | Concurrent import jobs (extract, thumbnail, enrich). Must be a whole number above zero. |
 | `DAMSON_PREVIEW_QUEUE_WORKERS` | number of CPUs | No | Concurrent preview-rendering jobs. Must be a whole number above zero. |
 | `DAMSON_DECODE_MEMORY_MIB` | `1024` | No | Memory, in MiB, that image decodes for thumbnails and previews may hold at once, whatever the worker counts. A decode waits for its share; an image that needs more than all of it gets no thumbnail or preview. At 1024, 8K JPEG, PNG and TIFF textures of 8 bits a channel get both, except progressive JPEGs without chroma subsampling. 8K PNGs and TIFFs of 16 bits a channel get no preview, and 16-bit TIFFs and 8K TGAs get neither. Must be a whole number above zero. |
-| `DAMSON_IMPORT_JOB_TIMEOUT` | `30m` | No | How long one import job may run before its context is cancelled. Go duration string. |
+| `DAMSON_MAX_UNPACKED_GIB` | `10` | No | The most, in GiB, that one `.unitypackage` or `.zip` may unpack to. The same limit covers any one file inside it. An archive over it fails its import. Must be a whole number above zero. |
+| `DAMSON_IMPORT_JOB_TIMEOUT` | `3h` | No | How long one import job may run before its context is cancelled. An import cut off by a crash is retried five minutes after this. Go duration string. |
 | `DAMSON_PREVIEW_JOB_TIMEOUT` | `30m` | No | Same, for one preview job. |
 | `DAMSON_STORE_LOOKUP_INTERVAL` | `2s` | No | Minimum gap between two requests to the same storefront, across all callers. |
 
 Lower the worker counts on a small machine: extraction is CPU- and IO-heavy.
-Raise `DAMSON_IMPORT_JOB_TIMEOUT` if you import multi-gigabyte packages over slow
-storage. Keep `DAMSON_STORE_LOOKUP_INTERVAL` as a courtesy floor toward
+A `.zip` is copied to the container's temporary directory before it is unpacked,
+so leave room there for the largest one you import. Keep `DAMSON_STORE_LOOKUP_INTERVAL` as a courtesy floor toward
 storefronts you do not own; lowering it risks rate limiting or a block.
 
 Durations are Go duration strings (`30m`, `24h`, `90s`, `1h30m`). A value that

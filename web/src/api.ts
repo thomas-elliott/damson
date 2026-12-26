@@ -51,7 +51,7 @@ async function authHeader(): Promise<Record<string, string>> {
 // JWT expires. renewOrReject returns true if the token was refreshed, false
 // if we need to send the user back through the login flow.
 let renewalInFlight: Promise<boolean> | null = null;
-async function renewOrReject(): Promise<boolean> {
+export async function renewOrReject(): Promise<boolean> {
   if (renewalInFlight) return renewalInFlight;
   renewalInFlight = (async () => {
     const mode = getCachedAuthMode();

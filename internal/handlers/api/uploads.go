@@ -253,6 +253,10 @@ func (h *Handler) putUploadChunk(c *gin.Context) {
 		return
 	}
 	if index < session.NextChunk {
+		if _, err := io.Copy(io.Discard, http.MaxBytesReader(c.Writer, c.Request.Body, session.ChunkSize)); err != nil {
+			respondUploadError(c, err, "upload_id", session.ID, "library_id", session.LibraryID, "chunk", index)
+			return
+		}
 		c.JSON(http.StatusOK, sessionResponse(session))
 		return
 	}
@@ -399,15 +403,15 @@ func (h *Handler) postUploadComplete(c *gin.Context) {
 		return
 	}
 	got := hex.EncodeToString(running.Sum(nil))
-	up, err := h.storage.ResumeMultipart(ctx, storage.Prefix(session.ObjectPrefix), session.Sha256, session.BackendUploadID)
-	if err != nil {
-		respond500(c, fmt.Errorf("resume multipart (session %d): %w", session.ID, err))
-		return
-	}
 	if got != session.Sha256 {
 		slog.Warn("upload hash mismatch",
 			"upload_id", session.ID, "library_id", session.LibraryID,
 			"declared", session.Sha256, "received", got)
+		up, err := h.storage.ResumeMultipart(ctx, storage.Prefix(session.ObjectPrefix), session.Sha256, session.BackendUploadID)
+		if err != nil {
+			respond500(c, fmt.Errorf("resume multipart (session %d): %w", session.ID, err))
+			return
+		}
 		h.discardSession(context.WithoutCancel(ctx), session, up, models.UploadAborted)
 		respond400(c, fmt.Errorf("uploaded content hashes to %s, not the declared %s", got, session.Sha256))
 		return
@@ -422,7 +426,7 @@ func (h *Handler) postUploadComplete(c *gin.Context) {
 		return
 	}
 
-	objectKey, err := up.Complete(ctx, sessionParts(session))
+	objectKey, err := h.publishUpload(ctx, session)
 	if err != nil {
 		h.abandonImport(context.WithoutCancel(ctx), spec, rows)
 		respond500(c, fmt.Errorf("complete multipart (session %d): %w", session.ID, err))
@@ -456,6 +460,28 @@ func (h *Handler) postUploadComplete(c *gin.Context) {
 	resp.ImportID = rows.importID
 	resp.SuggestedMatch = h.suggestMatch(ctx, spec, rows.assetID)
 	c.JSON(http.StatusAccepted, resp)
+}
+
+// publishUpload completes the backing multipart. An earlier complete may have
+// published the object and then been cut short, leaving no multipart to
+// complete, so an object already at the verified hash counts as published.
+func (h *Handler) publishUpload(ctx context.Context, s *models.UploadSession) (string, error) {
+	prefix := storage.Prefix(s.ObjectPrefix)
+	up, err := h.storage.ResumeMultipart(ctx, prefix, s.Sha256, s.BackendUploadID)
+	if err == nil {
+		var key string
+		if key, err = up.Complete(ctx, sessionParts(s)); err == nil {
+			return key, nil
+		}
+	}
+	present, terr := h.storage.Touch(ctx, prefix, s.Sha256)
+	if terr != nil {
+		return "", errors.Join(err, terr)
+	}
+	if !present {
+		return "", err
+	}
+	return s.Sha256, nil
 }
 
 func (h *Handler) deleteUploadSession(c *gin.Context) {
