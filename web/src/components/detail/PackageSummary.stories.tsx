@@ -73,8 +73,26 @@ const UNMATCHED: AssetDetailView = {
   },
 };
 
+const VERSION_EDITING: AssetDetailView = {
+  ...ASSET,
+  id: 9,
+  versions: [
+    {
+      ...ASSET.versions[0],
+      version_label: "",
+      store_version: "5.11.1",
+      is_current: true,
+      file_count: 12630,
+      size_bytes: 986 * 1024 * 1024,
+    },
+  ],
+};
+
 const ASSETS = new Map(
-  [ASSET, EDITING, REFERENCE, DELETING, LICENCE_EDITING, UNMATCHED].map((a) => [a.id, a]),
+  [ASSET, EDITING, REFERENCE, DELETING, LICENCE_EDITING, UNMATCHED, VERSION_EDITING].map((a) => [
+    a.id,
+    a,
+  ]),
 );
 
 const onDeleted = fn();
@@ -95,14 +113,14 @@ const meta: Meta<typeof PackageSummary> = {
 export default meta;
 type Story = StoryObj<typeof PackageSummary>;
 
-function Harness({ id }: { id: number }) {
+function Harness({ id, className = "w-[380px]" }: { id: number; className?: string }) {
   const [client] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   );
   return (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <div className="w-[380px] bg-card">
+        <div className={`${className} bg-card`}>
           <PackageSummary asset={ASSETS.get(id)!} onDeleted={onDeleted} />
         </div>
       </MemoryRouter>
@@ -220,5 +238,29 @@ export const EditingLicence: Story = {
     await expect(save).toBeDisabled();
     await userEvent.click(within(redistribution).getByRole("radio", { name: "Yes" }));
     await expect(save).toBeEnabled();
+  },
+};
+
+function expectClickable(el: HTMLElement) {
+  el.scrollIntoView({ block: "center" });
+  const box = el.getBoundingClientRect();
+  const hit = el.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return expect(el.contains(hit)).toBe(true);
+}
+
+/** Editing the current version in a narrow pane: nothing covers its buttons or fields. */
+export const EditingVersion: Story = {
+  parameters: { a11y: deleteDebt },
+  render: () => <Harness id={VERSION_EDITING.id} className="w-[280px]" />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const edit = await canvas.findByRole("button", { name: "Edit version" });
+    await expectClickable(edit);
+    await expectClickable(canvas.getByRole("button", { name: "Delete version" }));
+    await userEvent.click(edit);
+    await expectClickable(canvas.getByRole("textbox", { name: "Store version" }));
+    await expectClickable(canvas.getByRole("textbox", { name: "Version label" }));
+    await expectClickable(canvas.getByRole("button", { name: "Save version" }));
+    await expectClickable(canvas.getByRole("button", { name: "Cancel edit" }));
   },
 };

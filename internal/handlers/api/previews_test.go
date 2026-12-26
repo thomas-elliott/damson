@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thomas-elliott/damson/internal/config"
+	"github.com/thomas-elliott/damson/internal/metadata"
 	"github.com/thomas-elliott/damson/internal/models"
 	"github.com/thomas-elliott/damson/internal/preview"
 )
@@ -342,4 +343,30 @@ func TestPostAssetRescan_404CrossLibrary(t *testing.T) {
 	}
 	w := performRequest(r, http.MethodPost, "/api/assets/"+uintStr(outside.ID)+"/rescan", nil)
 	requireStatus(t, w, http.StatusNotFound)
+}
+
+func TestPostAssetRescan_TakesTheMatchedListingsCover(t *testing.T) {
+	h, db := newTestHandler(t)
+	h.metadata = &fakeMetadata{img: tinyPNG(t), imgCT: "image/png"}
+	u := seedUser(t, db, "librarian@example.com")
+	seedLibraryAndSwitch(t, h, u)
+	r := setupRouter(h, u)
+	assetID, _ := importBMP(t, h, u, r)
+	if err := db.Model(&models.Asset{}).Where("id = ?", assetID).Updates(map[string]any{
+		"thumbnail_object_key": "from-files",
+		"source_metadata_json": sourceRecordJSON(t, &metadata.Metadata{CoverURL: "https://cdn.example.com/c.png"}),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	w := performRequest(r, http.MethodPost, "/api/assets/"+uintStr(assetID)+"/rescan", nil)
+	requireStatus(t, w, http.StatusOK)
+
+	var asset models.Asset
+	if err := db.First(&asset, assetID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !asset.ThumbnailFromStore || asset.ThumbnailObjectKey == "from-files" {
+		t.Fatalf("thumbnail %q from store %v, want the listing's cover", asset.ThumbnailObjectKey, asset.ThumbnailFromStore)
+	}
 }

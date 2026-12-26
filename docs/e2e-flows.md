@@ -40,7 +40,8 @@ action whole on screen at 400px), an upload from the Library Add dialog via the 
 as a placeholder, an invited member signing in straight into the team's library, the package page
 (opened from the quick look onto a pack's files inside its lone root folder, Back to the results,
 next and previous across a library page boundary by button and arrow
-key, a reference asset's page, and the Files and Details switch at 400px), tag and licence edits surviving a
+key, editing the current version from its own row and the delete-version confirm, a reference asset's
+page, and the Files and Details switch at 400px), tag and licence edits surviving a
 reload (a licence edit, made on the package page, also clearing its review), the OIDC callback and
 sign-out, project pins (finding an asset past the first page or by its exact name behind newer
 matches, choosing a version, changing a pinned version and its audit row, the unpin confirm, the

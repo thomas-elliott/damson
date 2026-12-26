@@ -280,7 +280,8 @@ reading any files.
 
 `internal/metadata` fetches a listing's description, publisher, licence, cover, gallery
 and tags. A `Registry` maps a URL host to a store adapter and falls back to a generic scraper.
-Auto-enrichment is the import's `enriching` stage. It fills blank fields only, apart from the name.
+Auto-enrichment is the import's `enriching` stage. It fills blank fields only, apart from the name
+and the thumbnail.
 Store covers and gallery images are fetched server-side and stored under `thumbs/`.
 
 `internal/enrich` applies a listing to an asset for every caller: import enrichment, a
@@ -300,6 +301,12 @@ answered.
 - Fetch remote URLs only through `metadata.Client`. It is the SSRF guard (checked at dial time, so
   redirects are covered too) and the per-store rate limit.
 - Use `metadata/preview` to show a listing, not `metadata/fetch`, which writes to the asset.
+- A store image always beats a thumbnail made from the asset's files. A lookup or a rescan replaces a
+  generated thumbnail with the listing's cover, else with that listing's first gallery image.
+  `thumbnail_stand_in` marks the gallery image, and a later lookup replaces it with the cover. The
+  generic scraper's answer after a store failure doesn't replace a thumbnail.
+- Check `SourceRecord.DescribesLink` before using a stored record's images. Editing the store link
+  leaves the old record in place, and `asset_images` keeps the rows of earlier matches.
 - Check `thumbnail_from_store` before writing an asset thumbnail. A store cover is kept across
   later extractions.
 

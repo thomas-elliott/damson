@@ -33,7 +33,10 @@ type Asset struct {
 	ThumbnailObjectKey   string
 	ThumbnailContentType string
 	ThumbnailFromStore   bool `gorm:"not null;default:false"`
-	NeedsReview          bool `gorm:"not null;default:true"`
+	// ThumbnailStandIn says the store thumbnail is a gallery image, used until
+	// the listing's cover can be fetched (migration 038).
+	ThumbnailStandIn bool `gorm:"not null;default:false"`
+	NeedsReview      bool `gorm:"not null;default:true"`
 	// IsReference marks an asset recorded by its location (LocationPath and/or
 	// SourceURL) with no versions or files. Only a reference asset carries a
 	// LocationPath; the database enforces both rules (migration 024).

@@ -76,6 +76,30 @@ test.describe("Package page", () => {
     await expect(panel).toBeVisible();
   });
 
+  test("edits the current version from its own row", async ({ page, request, noConsoleErrors }) => {
+    void noConsoleErrors;
+    const session = await bootstrapAdmin(request);
+    const { asset_id } = await uploadImport(
+      request,
+      session,
+      "tiny.unitypackage",
+      await readFile(FIXTURE_PATH),
+    );
+
+    await installSession(page, session);
+    await page.goto(`/library/${asset_id}/package`);
+    const details = page.getByRole("region", { name: "Details", exact: true });
+    await details.getByRole("button", { name: "Edit version" }).click();
+    await details.getByRole("textbox", { name: "Store version" }).fill("5.11.1");
+    await details.getByRole("button", { name: "Save version" }).click();
+    await expect(details.getByRole("textbox", { name: "Store version" })).toBeHidden();
+    await page.reload();
+    await expect(details.getByText("5.11.1", { exact: true })).toBeVisible();
+
+    await details.getByRole("button", { name: "Delete version" }).click();
+    await expect(page.getByRole("dialog", { name: "Delete this version?" })).toBeVisible();
+  });
+
   test("steps through the library results across a page boundary", async ({
     page,
     request,
