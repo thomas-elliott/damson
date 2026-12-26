@@ -12,6 +12,7 @@ import (
 
 	"github.com/thomas-elliott/damson/internal/audit"
 	"github.com/thomas-elliott/damson/internal/auth"
+	"github.com/thomas-elliott/damson/internal/enrich"
 	"github.com/thomas-elliott/damson/internal/library"
 	"github.com/thomas-elliott/damson/internal/licence"
 	"github.com/thomas-elliott/damson/internal/models"
@@ -142,9 +143,18 @@ func (h *Handler) rescanLicence(c *gin.Context, asset *models.Asset, files []mod
 // are types the thumbnail worker doesn't decode — it reuses a file's already
 // rendered preview derivative. Returns whether it set a thumbnail.
 //
-// A store-sourced cover is never regenerated over: the storefront cover always
-// wins, so a rescan/preview requeue leaves it untouched.
+// A store image always wins. A store-sourced cover is left untouched, and an
+// asset matched to a listing but without its cover gets it here instead of a
+// render of its files.
 func (h *Handler) rescanThumbnail(c *gin.Context, libraryID uint, asset *models.Asset, files []models.AssetFile) bool {
+	cover, err := enrich.StoreCover(c.Request.Context(), h.enrichDeps(), asset)
+	if err != nil {
+		slog.Warn("rescan: store cover", "err", err, "asset_id", asset.ID)
+		return false
+	}
+	if cover != nil {
+		return h.setThumbnail(c.Request.Context(), asset, cover.ObjectKey, cover.ContentType, true)
+	}
 	if asset.ThumbnailFromStore {
 		return false
 	}

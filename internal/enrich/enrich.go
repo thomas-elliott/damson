@@ -4,10 +4,8 @@
 package enrich
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"maps"
 
 	"gorm.io/gorm"
@@ -98,12 +96,17 @@ func Prepare(ctx context.Context, deps Deps, asset *models.Asset, meta *metadata
 		applied: []string{}, conflicts: []Conflict{},
 	}
 	apply := meta
+	hasCover, err := hasStoreCover(ctx, deps.DB, asset)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Refresh {
-		var err error
 		if p.confirm, err = refreshConfirm(ctx, deps.DB, asset); err != nil {
 			return nil, err
 		}
-		apply = withoutUnchangedCover(asset, meta)
+		if hasCover {
+			apply = withoutUnchangedCover(asset, meta)
+		}
 	}
 
 	if opts.SourceURL != "" && opts.SourceURL != asset.SourceURL {
@@ -137,18 +140,26 @@ func Prepare(ctx context.Context, deps Deps, asset *models.Asset, meta *metadata
 	}
 
 	p.licence = listingLicence(apply)
+	p.gallery, err = fetchGallery(ctx, deps, asset.ID, apply.ImageURLs)
+	if err != nil {
+		return nil, err
+	}
 	if apply.CoverURL != "" {
-		if asset.ThumbnailObjectKey != "" && !p.confirm["thumbnail"] {
+		keep := hasCover || (meta.StoreLookupFailed && asset.ThumbnailObjectKey != "")
+		if keep && !p.confirm["thumbnail"] {
 			p.conflicts = append(p.conflicts, Conflict{Field: "thumbnail", Current: "existing thumbnail", Proposed: apply.CoverURL})
 		} else {
 			p.cover = fetchCover(ctx, deps, apply.CoverURL)
 		}
 	}
-	gallery, err := fetchGallery(ctx, deps, asset.ID, apply.ImageURLs)
-	if err != nil {
-		return nil, err
+	if p.cover == nil && !asset.ThumbnailFromStore {
+		if p.cover, err = galleryCover(ctx, deps.DB, asset.ID, p.gallery); err != nil {
+			return nil, err
+		}
 	}
-	p.gallery = gallery
+	if p.cover != nil && asset.ThumbnailFromStore && p.cover.ObjectKey == asset.ThumbnailObjectKey {
+		p.cover = nil
+	}
 	p.tags = tagList(apply)
 	return p, nil
 }
@@ -285,35 +296,6 @@ func Apply(ctx context.Context, deps Deps, asset *models.Asset, meta *metadata.M
 		return err
 	})
 	return res, err
-}
-
-// fetchCover downloads a listing's cover and stores it as a thumbnail through
-// the raster pipeline, whose decode and re-encode refuse a body that is not an
-// image. It returns nil when there is no usable cover.
-func fetchCover(ctx context.Context, deps Deps, coverURL string) *thumbnail.Result {
-	if deps.Storage == nil || deps.Images == nil {
-		return nil
-	}
-	imgBytes, contentType, err := deps.Images.FetchImage(ctx, coverURL)
-	if err != nil {
-		slog.Warn("enrich: fetch cover", "err", err, "url", coverURL)
-		return nil
-	}
-	gen := &thumbnail.Generator{Storage: deps.Storage}
-	res, err := gen.Generate(ctx, thumbnail.Input{
-		Reader:      bytes.NewReader(imgBytes),
-		Size:        int64(len(imgBytes)),
-		Filename:    "cover",
-		ContentType: contentType,
-	}, thumbnail.Toggles{Raster: true})
-	if err != nil {
-		slog.Warn("enrich: render cover", "err", err, "url", coverURL)
-		return nil
-	}
-	if res.ObjectKey == "" {
-		return nil
-	}
-	return &res
 }
 
 // ConflictFields names the fields in conflicts.
