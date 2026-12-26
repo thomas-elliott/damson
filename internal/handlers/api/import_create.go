@@ -135,9 +135,9 @@ func conflictingStoreVersion(db *gorm.DB, assetID uint, storeVersion string) err
 // createImportRows creates the asset (or reuses the target), the version, and
 // the import row in one transaction. The version has no object key until
 // finishImport runs.
-func (h *Handler) createImportRows(ctx context.Context, s importSpec) (importRows, error) {
+func (h *Handler) createImportRows(db *gorm.DB, s importSpec) (importRows, error) {
 	var rows importRows
-	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
 		storeVersion := s.storeVersion()
 		var asset models.Asset
 		if s.targetAssetID != 0 {
@@ -212,8 +212,8 @@ func (h *Handler) createImportRows(ctx context.Context, s importSpec) (importRow
 
 // finishImport records the stored object against the version, creates the
 // AssetFile row for a loose (non-archive) upload, and enqueues the pipeline.
-func (h *Handler) finishImport(ctx context.Context, s importSpec, rows importRows, objectKey string, size int64) error {
-	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (h *Handler) finishImport(db *gorm.DB, s importSpec, rows importRows, objectKey string, size int64) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
 		updates := map[string]any{"original_package_object_key": objectKey}
 		if s.sourceRelativePath != "" {
 			updates["source_size_bytes"] = size

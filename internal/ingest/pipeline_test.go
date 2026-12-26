@@ -71,8 +71,6 @@ func TestRun_OlderVersionImportDoesNotRollBackCurrentVersion(t *testing.T) {
 	}
 }
 
-// The server's unpacked-size limit reaches both extractors, and an archive over
-// it fails with the limit in the reason.
 func TestRun_ArchiveOverTheUnpackedLimitFails(t *testing.T) {
 	body := bytes.Repeat([]byte("x"), 4096)
 	var zipped, tarred bytes.Buffer

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, UploadAbortedError, type UploadResponse } from "@/api";
+import { ApiError, AuthRedirectError, UploadAbortedError, type UploadResponse } from "@/api";
 import { TooltipProvider } from "@/design-system/primitives/Tooltip";
 import { Shell } from "@/components/Shell";
 
@@ -175,6 +175,19 @@ describe("uploads", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(chunked.cancelChunkedUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [false, /Sign in from another tab, then retry/],
+    [true, /Couldn't reach your sign-in provider/],
+  ])("says how to carry on when the sign-in is lost (transient: %s)", async (transient, text) => {
+    chunked.uploadFileChunked.mockRejectedValue(new AuthRedirectError(transient));
+    mount();
+    await start("upload huge");
+
+    const open = within(await dialog());
+    expect(await open.findByRole("alert")).toHaveTextContent(text);
+    expect(open.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("does not offer Retry for a large upload the server refused", async () => {

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -190,8 +191,6 @@ func (w *worker[A]) Work(ctx context.Context, job *river.Job[A]) error {
 	return err
 }
 
-// Timeout is when River gives the job up for dead. Work ends the job itself
-// rescueMargin earlier, at the kind's own timeout.
 func (w *worker[A]) Timeout(*river.Job[A]) time.Duration { return w.kind.timeout + rescueMargin }
 
 // sweep is one kind's boot-time resume.
@@ -363,7 +362,7 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 	client, err := river.NewClient(driver, &river.Config{
 		Logger:               cfg.Logger,
 		JobTimeout:           DefaultJobTimeout,
-		RescueStuckJobsAfter: DefaultJobTimeout + rescueMargin,
+		RescueStuckJobsAfter: rescueAfter(importTimeout, previewTimeout, storeLookupTimeout),
 		SoftStopTimeout:      softStop,
 		Schema:               cfg.Schema,
 		Queues:               queues,
@@ -389,6 +388,10 @@ func New(ctx context.Context, cfg Config) (*Queue, error) {
 	q.inserter = inserter
 	q.client = client
 	return q, nil
+}
+
+func rescueAfter(timeouts ...time.Duration) time.Duration {
+	return slices.Min(timeouts) + rescueMargin
 }
 
 // migrateLocked runs River's up-migration while holding the same Postgres

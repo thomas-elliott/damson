@@ -266,6 +266,12 @@ func TestWorkerTimeouts(t *testing.T) {
 	}
 }
 
+func TestRescueAfterFollowsTheShortestTimeout(t *testing.T) {
+	if got, want := rescueAfter(3*time.Hour, 5*time.Minute), 5*time.Minute+rescueMargin; got != want {
+		t.Errorf("a five-minute preview is looked at after %v, want %v", got, want)
+	}
+}
+
 // TestQueue_PreviewJobRunsToDone proves the full preview path: rivermigrate
 // creates the schema, the client starts, Enqueue inserts a river_job,
 // and the preview worker drives the file to done. A broken enqueue or worker

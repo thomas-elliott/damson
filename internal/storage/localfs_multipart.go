@@ -121,8 +121,8 @@ func (m *localMultipart) Complete(_ context.Context, parts []Part) (string, erro
 		return "", err
 	}
 
-	assembled := filepath.Join(m.dir(), "assembled")
-	if err := m.concat(assembled, ordered); err != nil {
+	assembled, err := m.concat(ordered)
+	if err != nil {
 		return "", err
 	}
 	if err := os.Rename(assembled, final); err != nil {
@@ -132,25 +132,24 @@ func (m *localMultipart) Complete(_ context.Context, parts []Part) (string, erro
 	return m.key, m.discard()
 }
 
-// concat writes the parts end to end into dst.
-func (m *localMultipart) concat(dst string, ordered []Part) error {
-	out, err := os.Create(dst)
+func (m *localMultipart) concat(ordered []Part) (string, error) {
+	out, err := os.CreateTemp(m.dir(), "assembled-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer out.Close()
 	for _, p := range ordered {
 		in, err := os.Open(m.partPath(p.Number))
 		if err != nil {
-			return fmt.Errorf("localfs multipart: part %d: %w", p.Number, err)
+			return "", fmt.Errorf("localfs multipart: part %d: %w", p.Number, err)
 		}
 		_, err = io.Copy(out, in)
 		_ = in.Close()
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
-	return out.Close()
+	return out.Name(), out.Close()
 }
 
 func (m *localMultipart) Abort(_ context.Context) error { return m.discard() }

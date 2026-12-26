@@ -100,6 +100,12 @@ const READ_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_CONCURRENT_UPLOADS = 3;
 const REFUSED_STATUSES = [400, 403, 409, 413];
 
+function signInMessage(transient: boolean): string {
+  return transient
+    ? "Couldn't reach your sign-in provider to renew your sign-in. Try again in a moment."
+    : "Your sign-in expired. Sign in from another tab, then retry. If you sign in here instead, add the file again to carry on from where it stopped.";
+}
+
 function newId(): string {
   try {
     // crypto.randomUUID throws outside secure contexts (e.g. plain-http LAN hosts).
@@ -255,7 +261,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           .catch((err: unknown) => {
             if (isUploadAbortedError(err)) {
               setUploads((prev) => prev.filter((u) => u.id !== id));
-              if (chunked) void cancelChunkedUpload(file);
+              if (chunked) void cancelChunkedUpload(file, assetId);
               return;
             }
             const duplicate = err instanceof ApiError && err.status === 409;
@@ -264,9 +270,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
             if (chunked && !refused) {
               uploadActions.current.set(id, { retry: enqueue, cancel: discard });
               update({
-                error: isAuthRedirectError(err)
-                  ? "Your sign-in expired. Sign in again, then retry."
-                  : message,
+                error: isAuthRedirectError(err) ? signInMessage(err.transient) : message,
                 retryable: true,
               });
               setUploadsOpen(true);
@@ -292,7 +296,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       const discard = () => {
         uploadActions.current.delete(id);
         setUploads((prev) => prev.filter((u) => u.id !== id));
-        void cancelChunkedUpload(file);
+        void cancelChunkedUpload(file, assetId);
       };
       const enqueue = () => {
         uploadActions.current.delete(id);

@@ -111,7 +111,7 @@ Test mode is set once in `init()` with `gin.SetMode(gin.TestMode)`.
 - `uploadFile(url, file, onProgress?)` handles multipart uploads with XHR progress events (fetch lacks upload progress).
 - `fetchMaybeJson` is the same for responses that may have no body (204); `fetchBlob` for binary downloads.
 - Error types: `ApiError` (with status), `AuthRedirectError` (401 after renewal fails — triggers redirect to login). Narrow with `isAuthRedirectError(err)`.
-- Don't call `fetch` directly from components; always go through these helpers so auth/renewal behavior is consistent. Exceptions live in `lib/` and `hooks/` only: the pre-auth calls (`lib/authMode.ts`, `lib/localAuth.ts`), SSE (`fetchEventSource` in `hooks/use*Events.ts`) and the chunk uploader (`lib/chunkedUpload.ts`). They attach the bearer themselves. The uploader renews on a 401 through `renewOrReject`; the SSE hooks do not.
+- Don't call `fetch` directly from components; always go through these helpers so auth/renewal behavior is consistent. Exceptions live in `lib/` and `hooks/` only: the pre-auth calls (`lib/authMode.ts`, `lib/localAuth.ts`), SSE (`fetchEventSource` in `hooks/use*Events.ts`) and the chunk uploader (`lib/chunkedUpload.ts`). They attach the bearer themselves. The uploader renews on a 401 through `renewOrReject`; the SSE hooks do not. An `AuthRedirectError` with `transient` set means the provider could not be reached, so the uploader retries it.
 
 ### Auth / OIDC
 - OIDC client config comes from `GET /api/auth/mode` at runtime (`lib/oidc.ts`); there are no build-time OIDC env vars.

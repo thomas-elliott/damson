@@ -61,8 +61,9 @@ function importResponse(s: SessionState): UploadResponse {
 // fileKey identifies a file across reloads, where no File handle survives.
 // A collision is possible; the server re-verifies the hash, so the worst case
 // is a resume it rejects.
-function fileKey(file: File): string {
-  return `${file.name}:${file.size}:${file.lastModified}`;
+function fileKey(file: File, assetId?: number): string {
+  const key = `${file.name}:${file.size}:${file.lastModified}`;
+  return assetId ? `${key}:${assetId}` : key;
 }
 
 function readResumeMap(): Record<string, number> {
@@ -86,15 +87,15 @@ function updateResumeMap(mutate: (map: Record<string, number>) => void) {
   }
 }
 
-function rememberSession(file: File, uploadId: number) {
+function rememberSession(key: string, uploadId: number) {
   updateResumeMap((map) => {
-    map[fileKey(file)] = uploadId;
+    map[key] = uploadId;
   });
 }
 
-function forgetSession(file: File) {
+function forgetSession(key: string) {
   updateResumeMap((map) => {
-    delete map[fileKey(file)];
+    delete map[key];
   });
 }
 
@@ -102,21 +103,26 @@ function sessionPath(uploadId: number): string {
   return `/api/imports/uploads/${uploadId}`;
 }
 
-// resumableSession returns a still-open session for this exact file, or null.
-// Anything else — expired, completed, gone — is forgotten rather than resumed,
-// so a stale entry cannot wedge a file permanently.
-async function resumableSession(file: File, signal?: AbortSignal): Promise<SessionState | null> {
-  const uploadId = readResumeMap()[fileKey(file)];
+// resumableSession returns this exact file's session if it is still open, or
+// finished without this browser hearing of it. Anything else is forgotten, so
+// a stale entry cannot wedge a file permanently.
+async function resumableSession(
+  file: File,
+  key: string,
+  signal?: AbortSignal,
+): Promise<SessionState | null> {
+  const uploadId = readResumeMap()[key];
   if (!uploadId) return null;
   try {
     const state = await fetchJson<SessionState>(sessionPath(uploadId), { signal });
     const live = state.status === "open" && Date.parse(state.expires_at) > Date.now();
-    if (live && state.size_bytes === file.size) return state;
+    const finished = state.status === "completed" && !!state.asset_id;
+    if ((live || finished) && state.size_bytes === file.size) return state;
   } catch (err) {
     throwIfAborted(signal);
     if (!(err instanceof ApiError) || err.status !== 404) throw err;
   }
-  forgetSession(file);
+  forgetSession(key);
   return null;
 }
 
@@ -170,7 +176,8 @@ export async function uploadFileChunked({
   onPhase?.("uploading");
   onProgress?.(0);
 
-  let session = await resumableSession(file, signal);
+  const key = fileKey(file, assetId);
+  let session = await resumableSession(file, key, signal);
   if (!session) {
     session = await fetchJson<SessionState>("/api/imports/uploads", {
       method: "POST",
@@ -181,16 +188,23 @@ export async function uploadFileChunked({
         content_type: file.type,
         ...(assetId ? { asset_id: assetId } : {}),
       }),
+      signal,
+    }).catch((err: unknown) => {
+      throwIfAborted(signal);
+      throw err;
     });
     if (session.deduped) {
       onProgress?.(1);
       return importResponse(session);
     }
-    rememberSession(file, session.upload_id);
+    rememberSession(key, session.upload_id);
   }
 
-  const done = await sendRemainingChunks(file, session, signal, onProgress);
-  forgetSession(file);
+  const done =
+    session.status === "completed"
+      ? session
+      : await sendRemainingChunks(file, session, signal, onProgress);
+  forgetSession(key);
   onProgress?.(1);
   return importResponse(done);
 }
@@ -243,9 +257,10 @@ async function sendRemainingChunks(
 }
 
 // cancelChunkedUpload releases the server-side session.
-export async function cancelChunkedUpload(file: File): Promise<void> {
-  const uploadId = readResumeMap()[fileKey(file)];
-  forgetSession(file);
+export async function cancelChunkedUpload(file: File, assetId?: number): Promise<void> {
+  const key = fileKey(file, assetId);
+  const uploadId = readResumeMap()[key];
+  forgetSession(key);
   if (!uploadId) return;
   try {
     await fetchMaybeJson(sessionPath(uploadId), { method: "DELETE" });
@@ -254,10 +269,6 @@ export async function cancelChunkedUpload(file: File): Promise<void> {
   }
 }
 
-// sendUntilSettled retries a request whose reply may have been lost. Before
-// each resend it asks the session whether the last attempt landed after all.
-// That also renews an expired sign-in: the server refuses a chunk without
-// reading it, which the browser can report as a dropped connection.
 async function sendUntilSettled(
   uploadId: number,
   send: () => Promise<SessionState>,
@@ -277,7 +288,7 @@ async function sendUntilSettled(
 
       const state = await fetchJson<SessionState>(sessionPath(uploadId), { signal }).catch(
         (lookupErr: unknown) => {
-          if (lookupErr instanceof AuthRedirectError) throw lookupErr;
+          if (lookupErr instanceof AuthRedirectError && !lookupErr.transient) throw lookupErr;
           return null;
         },
       );
@@ -302,8 +313,6 @@ function sendChunk(
   );
 }
 
-// putChunk goes through fetch rather than fetchJson for the same reason
-// uploadFile skips it: a Blob body, no JSON request, and its own retry loop.
 async function putChunk(
   uploadId: number,
   index: number,
@@ -333,7 +342,7 @@ async function putChunk(
 }
 
 function isRetryable(err: unknown): boolean {
-  if (err instanceof AuthRedirectError) return false;
+  if (err instanceof AuthRedirectError) return err.transient;
   return !(err instanceof ApiError) || isRetryableStatus(err.status);
 }
 

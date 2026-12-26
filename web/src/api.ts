@@ -14,8 +14,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The request needs a sign-in. `transient` means the provider could not be reached to renew it. */
 export class AuthRedirectError extends Error {
-  constructor() {
+  constructor(public readonly transient = false) {
     super("authentication required");
     this.name = "AuthRedirectError";
   }
@@ -47,20 +48,32 @@ async function authHeader(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-// OIDC supports silent renewal; local auth requires a fresh login when the
-// JWT expires. renewOrReject returns true if the token was refreshed, false
-// if we need to send the user back through the login flow.
 let renewalInFlight: Promise<boolean> | null = null;
+
+const TRANSIENT_OAUTH_ERRORS = ["server_error", "temporarily_unavailable"];
+
+function renewalRefused(err: unknown): boolean {
+  if (!(err instanceof Error) || err.name !== "ErrorResponse") return false;
+  return !TRANSIENT_OAUTH_ERRORS.includes(String((err as { error?: unknown }).error));
+}
+
+/**
+ * Renews the session. Returns false when only a new sign-in will do. Throws a transient
+ * AuthRedirectError when the provider could not be reached.
+ */
 export async function renewOrReject(): Promise<boolean> {
   if (renewalInFlight) return renewalInFlight;
   renewalInFlight = (async () => {
     const mode = getCachedAuthMode();
     if (mode === "oidc") {
+      const manager = getUserManager();
+      if (!(await manager.getUser())?.refresh_token) return false;
       try {
-        await getUserManager().signinSilent();
+        await manager.signinSilent();
         return true;
-      } catch {
-        return false;
+      } catch (err) {
+        if (renewalRefused(err)) return false;
+        throw new AuthRedirectError(true);
       }
     }
     // Local mode: expired tokens are unrecoverable without a password.

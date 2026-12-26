@@ -520,7 +520,7 @@ func (h *Handler) postImport(c *gin.Context) {
 	// asset/version IDs. The version's object key is set after the upload and
 	// the import is enqueued only once it is, so a crash in between leaves a
 	// keyless version that ResumeInFlight fails rather than a live import.
-	rows, err := h.createImportRows(c.Request.Context(), spec)
+	rows, err := h.createImportRows(h.db.WithContext(c.Request.Context()), spec)
 	if err != nil {
 		respondGORM(c, err, "target asset not found")
 		return
@@ -555,7 +555,7 @@ func (h *Handler) postImport(c *gin.Context) {
 		return
 	}
 
-	if err := h.finishImport(c.Request.Context(), spec, rows, objectKey, size); err != nil {
+	if err := h.finishImport(h.db.WithContext(c.Request.Context()), spec, rows, objectKey, size); err != nil {
 		respond500(c, err)
 		return
 	}

@@ -71,7 +71,6 @@ e2e *ARGS: _e2e-server
     trap 'dropdb --if-exists "$db"; rm -rf "$data"' EXIT
     # Playwright's webServer inherits the environment, so the e2e server opens this.
     export PGDATABASE="$db"
-    # Files a past run stored would let an upload finish without sending anything.
     export E2E_DATA_DIR="$data"
     if [ -z "{{ ARGS }}" ]; then
       pnpm run e2e
