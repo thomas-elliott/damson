@@ -46,7 +46,7 @@ export function VersionItem({
     <>
       <div className="flex w-full min-w-0 items-center gap-2">
         <span className="min-w-0 truncate font-mono text-list-row font-medium text-foreground">
-          {storeVersion ?? version}
+          {storeVersion || version}
         </span>
         {storeVersion && storeVersion !== version && (
           <span className="min-w-0 truncate text-overline text-subtle-foreground">{version}</span>
