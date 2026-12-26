@@ -169,15 +169,16 @@ Either way the account becomes `sysadmin` and gets a library named "Personal".
 Set `DAMSON_AUTH_MODE=oidc` and Damson verifies id_tokens from your identity
 provider instead of issuing its own. The local login form and the
 `/api/auth/login`, `/api/auth/bootstrap` and `/api/auth/refresh` endpoints are
-not registered; session renewal is the IdP's silent-renew flow.
+not registered.
 
-All three variables are required in OIDC mode, and an empty one fails startup:
+In OIDC mode an empty required variable fails startup:
 
 | Variable | Default | Required | What it does |
 |---|---|---|---|
 | `DAMSON_OIDC_ISSUER_URL` | — | **In OIDC mode** | Your IdP's issuer URL, e.g. `https://auth.example.com/realms/studio`. Damson fetches the discovery document from it at startup. |
 | `DAMSON_OIDC_CLIENT_ID` | — | **In OIDC mode** | The public client id you registered for Damson. |
 | `DAMSON_OIDC_AUDIENCE` | — | **In OIDC mode** | The audience claim Damson requires on an incoming id_token. Usually the same string as the client id. |
+| `DAMSON_OIDC_SCOPE` | `openid profile email offline_access` | No | The scopes requested at sign-in, separated by spaces. See [Session renewal](#session-renewal) before removing `offline_access`. |
 
 #### Startup
 
@@ -205,33 +206,33 @@ https://damson.example.com/auth/callback
 
 as the redirect URI, substituting the origin your users type. You do not need a
 post-logout redirect URI: signing out clears the browser's stored session
-locally and never calls the IdP's `end_session` endpoint, so you stay signed in
-at the IdP.
+and revokes its refresh token, but never calls the IdP's `end_session` endpoint,
+so you stay signed in at the IdP.
 
-The client requests the scopes `openid profile email`. Damson verifies the
-id_token (not the access token) and reads the `email`, `email_verified` and
-`name` claims from it, so your IdP must put those in the id_token, not only on
-the userinfo endpoint.
+Damson verifies the id_token (not the access token) and reads the `email`,
+`email_verified` and `name` claims from it, so your IdP must put those in the
+id_token, not only on the userinfo endpoint.
 
-#### Silent renewal does not work
+#### Session renewal
 
-No IdP setting fixes this. The SPA is built to renew tokens in the background:
-it registers the same `/auth/callback` URI as its silent-renew target and loads
-it in a hidden iframe. Damson blocks that hop itself. Every response carries
-`X-Frame-Options: DENY` and a CSP containing `frame-ancestors 'none'` (the
-`securityHeaders` middleware in `cmd/server/main.go`), and the SPA fallback
-serves `/auth/callback` behind that middleware, so the browser refuses to render
-it in the iframe. Both headers block framing unconditionally, including
-same-origin, so nothing in the IdP or in Damson's configuration changes this.
+The web UI renews a session with a refresh token, so your IdP must issue one to
+this client:
 
-Sessions are therefore not extended in the background. When the id_token
-expires, the next API call fails to renew and the user is sent back through the
-IdP for an interactive sign-in. If their IdP session is still live this is a
-quick redirect, but it is a page navigation and any unsaved state in the tab is
-lost. Set your token lifetime with that in mind.
+- Allow the refresh token grant for the client.
+- Allow the `offline_access` scope, which Damson requests by default.
+- Return a new id_token when a refresh token is used. Damson sends the id_token
+  to its API, so a renewal without one does not extend the session.
 
-Registering the redirect URI above is still required: it is the interactive
-sign-in target. You do not need to permit `prompt=none` for Damson today.
+If your IdP rejects `offline_access`, set `DAMSON_OIDC_SCOPE` without it. Then
+nothing renews the session: when the id_token expires, the user goes back
+through the IdP, and a large upload stops until they sign in again.
+
+The refresh token is kept in the browser's `localStorage`, like the id_token.
+Limit its lifetime in your IdP. Signing out revokes it if the IdP has a
+revocation endpoint.
+
+People already signed in when you allow this get a refresh token the next time
+they sign in.
 
 #### Identity matching
 

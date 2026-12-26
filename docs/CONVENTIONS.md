@@ -115,7 +115,7 @@ Test mode is set once in `init()` with `gin.SetMode(gin.TestMode)`.
 
 ### Auth / OIDC
 - OIDC client config comes from `GET /api/auth/mode` at runtime (`lib/oidc.ts`); there are no build-time OIDC env vars.
-- `automaticSilentRenew: true` — token refresh happens transparently in the background.
+- `automaticSilentRenew: true` renews with the refresh token that the `offline_access` scope asks for (`DAMSON_OIDC_SCOPE`). Without one there is no renewal: the CSP blocks the iframe fallback.
 - Never log tokens or raw session values.
 
 ### Styling

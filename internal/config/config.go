@@ -41,6 +41,7 @@ type Config struct {
 	OIDCIssuerURL string
 	OIDCClientID  string
 	OIDCAudience  string
+	OIDCScope     string
 
 	// Local mode
 	JWTSigningKey      []byte
@@ -154,6 +155,7 @@ func Load() (Config, error) {
 		cfg.OIDCIssuerURL = l.mustGetEnv("DAMSON_OIDC_ISSUER_URL")
 		cfg.OIDCClientID = l.mustGetEnv("DAMSON_OIDC_CLIENT_ID")
 		cfg.OIDCAudience = l.mustGetEnv("DAMSON_OIDC_AUDIENCE")
+		cfg.OIDCScope = getenv("DAMSON_OIDC_SCOPE", "openid profile email offline_access")
 	case AuthModeLocal:
 		// DAMSON_JWT_SIGNING_KEY is honoured verbatim when set; otherwise
 		// main.go falls back to reading (or generating) JWTKeyFile. This

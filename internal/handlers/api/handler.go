@@ -41,6 +41,7 @@ type Handler struct {
 	// build time. Both empty in local mode.
 	oidcAuthority string
 	oidcClientID  string
+	oidcScope     string
 }
 
 type Deps struct {
@@ -79,11 +80,12 @@ type Deps struct {
 	// MaxUnpackedBytes caps what a re-extracted package may unpack to. Zero
 	// means the extractors' default.
 	MaxUnpackedBytes int64
-	// OIDCAuthority / OIDCClientID are the issuer URL + client_id echoed to
+	// OIDCAuthority, OIDCClientID and OIDCScope are the client config echoed to
 	// the SPA on /api/auth/mode in OIDC mode (the values the browser needs to
 	// start the auth-code+PKCE flow). Ignored in local mode.
 	OIDCAuthority string
 	OIDCClientID  string
+	OIDCScope     string
 }
 
 // UploadChunkRoute is the chunk PUT, relative to /api. The server's 1 MiB body
@@ -122,6 +124,7 @@ func New(d Deps) *Handler {
 
 		oidcAuthority: d.OIDCAuthority,
 		oidcClientID:  d.OIDCClientID,
+		oidcScope:     d.OIDCScope,
 	}
 }
 

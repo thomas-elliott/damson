@@ -42,6 +42,7 @@ type authModeResponse struct {
 type oidcPublic struct {
 	Authority string `json:"authority"`
 	ClientID  string `json:"client_id"`
+	Scope     string `json:"scope,omitempty"`
 }
 
 // getAuthMode is public — the SPA calls it before auth to decide whether to
@@ -58,7 +59,7 @@ func (h *Handler) getAuthMode(c *gin.Context) {
 		}
 		resp.NeedsBootstrap = n == 0
 	case config.AuthModeOIDC:
-		resp.OIDC = &oidcPublic{Authority: h.oidcAuthority, ClientID: h.oidcClientID}
+		resp.OIDC = &oidcPublic{Authority: h.oidcAuthority, ClientID: h.oidcClientID, Scope: h.oidcScope}
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -99,7 +100,7 @@ func (h *Handler) postAuthLogin(c *gin.Context) {
 }
 
 // postAuthRefresh issues a fresh JWT for the authenticated user. Local mode
-// only — OIDC clients use the IdP's silent-renew flow. The auth middleware
+// only — OIDC clients renew with the IdP. The auth middleware
 // has already validated the bearer (including the tokens_valid_after
 // watermark), so this handler just mints a new token off the same user.
 //

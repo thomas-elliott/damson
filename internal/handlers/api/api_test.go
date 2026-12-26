@@ -54,6 +54,7 @@ func newTestHandler(t *testing.T) (*Handler, *gorm.DB) {
 		// Non-secret OIDC config the SPA reads off /api/auth/mode.
 		OIDCAuthority: "https://auth.example.com",
 		OIDCClientID:  "damson",
+		OIDCScope:     "openid email offline_access",
 	}), db
 }
 

@@ -32,6 +32,7 @@ export function configureOidc(cfg: OidcConfig): UserManager {
     // end-session redirect target would never be used.
     scope: cfg.scope ?? "openid profile email",
     automaticSilentRenew: true,
+    requestTimeoutInSeconds: 10,
     userStore: new WebStorageStateStore({ store: window.localStorage }),
   });
   return manager;
